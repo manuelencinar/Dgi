@@ -559,7 +559,8 @@ updated_at
 ## Reglas importantes para Claude Code
 - Hacer git commit antes de cualquier cambio grande
 - No tocar componentes que funcionan sin pedirlo explícitamente
-- Preguntar antes de crear ficheros nuevos fuera de la estructura existente
+- Crear ficheros nuevos cuando haga falta SIN preguntar antes (decisión del usuario, dic-2026); mantenerlos dentro de la estructura existente
+- **Keepalive de GitHub Actions**: `.github/workflows/keepalive.yml` (día 1 de cada mes) hace un commit vacío y reactiva workflows en `disabled_inactivity`. GitHub apaga los crons tras 60 días sin commits (pasó en oct-2026: fundamentales, precios, FX y FMP). `gh` está instalado en `C:\Program Files\GitHub CLI\gh.exe` (sesión iniciada como manuelencinar).
 - Si un componente ya existe reutilizarlo en lugar de crear uno nuevo
 - El contenido premium NO basta con difuminarlo: el server no debe enviar los datos premium al cliente free (ver "Gating premium SIN CSS-blur"). El gate muestra un esqueleto ficticio + botón de upgrade — nunca pantalla de bloqueo agresiva.
 - **DICT** (`data/dict.js`): formato `[nombre, ticker_real, paisISO2, divisa, superSector, sectorName, type]`. NO meter entradas con el nombre como número ni el ticker como nombre de empresa (hubo basura de Dow Jones Global Titans: 53 filas DICT + 52 stubs en company_fundamentals + 1 override, ya eliminadas). Los tickers reales no llevan espacios.

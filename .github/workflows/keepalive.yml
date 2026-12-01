@@ -1,0 +1,36 @@
+name: Keepalive
+
+# GitHub desactiva los crons de un repo tras 60 días sin actividad (disabled_inactivity).
+# Este workflow mensual hace un commit vacío y reactiva los workflows por si alguno se apagó.
+
+on:
+  schedule:
+    - cron: '0 5 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Commit vacío (resetea el contador de inactividad)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore: keepalive [skip ci]"
+          git push
+
+      - name: Reactivar workflows desactivados por inactividad
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow list --all --json id,state -q '.[] | select(.state=="disabled_inactivity") | .id' |
+          while read -r id; do
+            echo "Reactivando workflow $id"
+            gh workflow enable "$id"
+          done
