@@ -151,7 +151,7 @@ def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
 
     Yahoo throttlea las descargas masivas desde GitHub Actions: con lotes de 500 y muchos
     hilos devolvía "No data found" para más de la mitad. Ahora: lotes de 60 con 3 hilos y
-    hasta 4 pasadas de reintento (lotes cada vez más pequeños y más pausa) sobre lo que falte.
+    una pasada de reintento (lotes cada vez más pequeños y más pausa) sobre lo que falte.
     """
     if not tickers:
         return {}
@@ -162,7 +162,7 @@ def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
 
     all_data = {}
     # (tamaño de lote, hilos, pausa entre lotes)
-    rounds = [(60, 3, 2.0), (30, 2, 3.0), (15, 1, 4.0), (10, 1, 6.0), (8, 1, 8.0)]
+    rounds = [(60, 3, 2.0), (30, 2, 3.0)]   # medido: más pasadas no recuperan nada (los ~350 restantes Yahoo no los sirve)
     try:
         for r, (bs, th, pause) in enumerate(rounds, 1):
             missing = [t for t in tickers if t not in all_data]
