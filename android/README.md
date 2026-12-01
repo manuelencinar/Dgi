@@ -19,3 +19,14 @@ Sin código nativo. Versión 1: **sin pagos dentro de la app** (ni precios ni en
 ## Más adelante
 Play Billing (suscripciones dentro de la app) si hay base de usuarios. Webhook de Paddle y Play deberían
 escribir en el mismo `user_settings.premium_until`.
+
+## Notas de build (Windows) — ver crash de arranque de dic-2026
+- **`enableSiteSettingsShortcut` debe ser `true`** en `twa-manifest.json`: androidbrowserhelper 2.8 intenta
+  registrar `ManageDataLauncherActivity` siempre; si el manifest no la declara, la app se cierra al abrir.
+- **`app/build.gradle` → `minifyEnabled false`**: R8 ofusca clases de la librería y rompe el arranque. Bubblewrap
+  regenera ese fichero con `true` en cada `bubblewrap update`/cambio de `twa-manifest.json`; hay que volver a ponerlo
+  a `false` ANTES de `bubblewrap build` (si el checksum coincide no regenera).
+- Bubblewrap no soporta espacios en `jdkPath`: usar el enlace `C:\jdk17` (junction a `C:\Program Files\Microsoft\jdk-17...`).
+- Build no interactivo: variables `BUBBLEWRAP_KEYSTORE_PASSWORD`/`BUBBLEWRAP_KEY_PASSWORD`, `PATH` con la carpeta
+  `android` (para `gradlew.bat`) y `--skipPwaValidation`.
+- Depurar en el móvil: `adb pair` + `adb connect` (depuración inalámbrica) y `adb logcat -b crash`.
