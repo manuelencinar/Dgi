@@ -4,6 +4,7 @@ import PublicNav from '@/components/PublicNav'
 import NovedadesClient from '@/components/NovedadesClient'
 import PortfolioHome from '@/components/PortfolioHome'
 import { DICT } from '@/data/dict'
+import { memoAsync } from '@/lib/memo'
 import { parseQuarterlyNews, daysSince, splitFeatured, effectiveReportDate } from '@/lib/novedades'
 
 export const dynamic = 'force-dynamic'
@@ -16,18 +17,10 @@ const REPORT_WINDOW_DAYS = 35  // ventana de "resultados recientes" sobre la fec
 function svc() { return svcClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY) }
 const slim = arr => arr.map(r => ({ t: r.t, name: r.name, cc: r.cc, sector: r.sector, revYoY: r.revYoY, incYoY: r.incYoY, revSeries: r.revSeries, latestDate: r.latestDate, age: r.age }))
 
-export default async function NovedadesPage() {
-  const auth = await createClient()
-  const { data: { user } } = await auth.auth.getUser()
-
-  // País del usuario (ISO-2) para el reparto del bloque destacado. Default ES.
-  let userCC = 'ES'
-  if (user) {
-    const { data } = await auth.from('user_settings').select('country_residence').eq('user_id', user.id).maybeSingle()
-    const c = (data?.country_residence || '').toUpperCase()
-    if (/^[A-Z]{2}$/.test(c)) userCC = c
-  }
-
+// Parte GLOBAL de la página (no depende del usuario salvo por su país) → cacheada 15 min
+// por país y día. Antes cada visita paginaba capitalizaciones y leía los estados
+// trimestrales (jsonb) de ~360 empresas.
+async function loadGlobalNews(userCC) {
   const sb = svc()
 
   // 1. Ranking por capitalización (escalares, ligero).
@@ -98,6 +91,24 @@ export default async function NovedadesPage() {
     .sort((a, b) => (a.date.localeCompare(b.date)) || (b.mcap - a.mcap))
     .slice(0, 20)
 
+  return { featured: slim(featured), rest: slim(rest), earningsWeek }
+}
+
+export default async function NovedadesPage() {
+  const auth = await createClient()
+  const { data: { user } } = await auth.auth.getUser()
+
+  // País del usuario (ISO-2) para el reparto del bloque destacado. Default ES.
+  let userCC = 'ES'
+  if (user) {
+    const { data } = await auth.from('user_settings').select('country_residence').eq('user_id', user.id).maybeSingle()
+    const c = (data?.country_residence || '').toUpperCase()
+    if (/^[A-Z]{2}$/.test(c)) userCC = c
+  }
+
+  const todayKey = new Date().toISOString().slice(0, 10)
+  const globalP = memoAsync(`novedades:${userCC}:${todayKey}`, 15 * 60 * 1000, () => loadGlobalNews(userCC))
+
   // 5. Eventos personales (notificaciones recientes).
   let events = []
   if (user) {
@@ -108,11 +119,13 @@ export default async function NovedadesPage() {
     events = data || []
   }
 
+  const { featured, rest, earningsWeek } = await globalP
+
   return (
     <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
       <PublicNav active="/novedades" />
       {user && <PortfolioHome />}
-      <NovedadesClient featured={slim(featured)} rest={slim(rest)} earningsWeek={earningsWeek} events={events} userCC={userCC} hasUser={!!user} />
+      <NovedadesClient featured={featured} rest={rest} earningsWeek={earningsWeek} events={events} userCC={userCC} hasUser={!!user} />
     </div>
   )
 }

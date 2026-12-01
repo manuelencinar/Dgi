@@ -70,6 +70,7 @@ export default function MobileTabBar() {
             color: var(--text-faint); background: none; border: 0; padding: 4px 0; cursor: pointer;
             text-decoration: none; border-radius: 10px; min-height: 44px; justify-content: center;
           }
+          .nav-burger { display: none !important; }   /* "Más" de la barra inferior sustituye a la hamburguesa */
           [data-cookie-notice] { bottom: calc(72px + env(safe-area-inset-bottom)) !important; }
           .mtb .on { color: var(--accent); }
           .mtb .on svg { transform: translateY(-1px); }
