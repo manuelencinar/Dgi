@@ -13,3 +13,10 @@ scripts/run*.log
 # reference spreadsheets (kept local, not versioned)
 /*.xlsx
 ~$*
+
+# Android TWA
+android/*.keystore
+android/*.jks
+android/build/
+android/app/
+android/.gradle/

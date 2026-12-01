@@ -1,0 +1,24 @@
+{
+  "packageId": "com.everdiv.app",
+  "host": "www.everdiv.com",
+  "name": "EverDiv",
+  "launcherName": "EverDiv",
+  "display": "standalone",
+  "orientation": "portrait",
+  "themeColor": "#080b14",
+  "navigationColor": "#080b14",
+  "backgroundColor": "#080b14",
+  "startUrl": "/",
+  "iconUrl": "https://www.everdiv.com/icon-512.png",
+  "maskableIconUrl": "https://www.everdiv.com/icon-maskable-512.png",
+  "webManifestUrl": "https://www.everdiv.com/manifest.webmanifest",
+  "enableNotifications": false,
+  "enableSiteSettingsShortcut": false,
+  "appVersionName": "1.0.0",
+  "appVersion": "1",
+  "fallbackType": "customtabs",
+  "signingKey": {
+    "path": "./everdiv-upload.keystore",
+    "alias": "everdiv-upload"
+  }
+}
