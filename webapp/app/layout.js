@@ -1,6 +1,7 @@
 import { Figtree } from 'next/font/google'
 import Analytics from '@/components/Analytics'
 import CookieNotice from '@/components/CookieNotice'
+import MobileTabBar from '@/components/MobileTabBar'
 
 const figtree = Figtree({
   subsets: ['latin'],
@@ -12,6 +13,9 @@ export const metadata = {
   title: 'EverDiv',
   description: 'Plataforma para inversores de dividendos crecientes',
 }
+
+// viewport-fit=cover → la app (TWA/PWA) usa toda la pantalla y respeta las zonas seguras (env(safe-area-inset-*)).
+export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' }
 
 export default function RootLayout({ children }) {
   return (
@@ -48,6 +52,10 @@ export default function RootLayout({ children }) {
             --positive:#059669;--positive-soft:#15803d;--negative:#dc2626;--warning:#b45309;
             --nav-bg:rgba(255,255,255,0.85);--scrollbar:#c7d0dd;
           }
+          /* Sensación de app en móvil: sin resaltado gris al tocar, sin retardo de doble-toque. */
+          a,button,summary,[role="button"],input,select,textarea{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+          html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+          @media (max-width:759px){button,[role="button"],nav a{-webkit-user-select:none;user-select:none}}
           .recharts-wrapper:focus,.recharts-wrapper:focus-visible,
           .recharts-surface,.recharts-surface:focus,.recharts-surface:focus-visible,
           .recharts-wrapper svg:focus,.recharts-wrapper *:focus,.recharts-wrapper *:focus-visible,
@@ -79,6 +87,7 @@ export default function RootLayout({ children }) {
       <body className={figtree.className} style={{background:"var(--bg)",color:"var(--text)",margin:0,padding:0,WebkitFontSmoothing:"antialiased"}} suppressHydrationWarning>
         {children}
         <CookieNotice />
+        <MobileTabBar />
         <Analytics />
       </body>
     </html>

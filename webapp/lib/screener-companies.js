@@ -8,9 +8,13 @@ import { dividendSafety } from '@/lib/dividend-safety'
 import { detectSectorType } from '@/lib/dgi-score'
 import { isSecondary } from '@/lib/listings'
 import { getIndexConstituents } from '@/lib/index-constituents'
+import { memoAsync } from '@/lib/memo'
+
+// Los datos son globales (no por usuario) y se actualizan a diario/semanal → 10 min de caché.
+const TTL = 10 * 60 * 1000
 
 // Lee company_fundamentals (campos escalares) paginado — PostgREST limita a 1000 filas.
-async function fetchFundamentals() {
+async function fetchFundamentalsRaw() {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)
   const FIELDS_BASE = 'ticker, current_price, dps, pays_dividend, div_streak, div_cagr5, div_history, payout_fcf, payout_eps, fcf_cagr5, debt_ebitda, net_debt_ebitda, interest_coverage, roic, roic_reported, roic_tangible, roe, operating_margin, gross_margin, revenue_cagr5, pe_trailing, pe_forward, eps_trailing, ev_ebitda, market_cap_m, intrinsic_value, week52_high, week52_low, yield_avg, yield_avg_years, ma200, sector, industry, country, bonus_total, improving_flag, bonus_roic_trend, bonus_margin_trend, bonus_debt_reduction, bonus_fcf_growth'
   // rd_intensity puede no existir aún (SQL pendiente) → fallback sin esa columna.
@@ -31,10 +35,17 @@ async function fetchFundamentals() {
   return Object.fromEntries(all.map(f => [f.ticker, f]))
 }
 
+const fetchFundamentals = () => memoAsync('screener:fundamentals', TTL, fetchFundamentalsRaw)
+
 const EXCLUDED = new Set(['^VIX', '^VVIX'])   // índices de volatilidad, no invertibles
 const ROIC_NA_TYPES = new Set(['banco', 'aseguradora', 'reit', 'bdc'])
 
-export async function buildScreenerCompanies(destWHT, baseDict) {
+export function buildScreenerCompanies(destWHT, baseDict) {
+  // Resultado completo cacheado por retención de destino y tamaño del DICT efectivo.
+  return memoAsync(`screener:build:${destWHT}:${baseDict.length}`, TTL, () => buildScreenerCompaniesRaw(destWHT, baseDict))
+}
+
+async function buildScreenerCompaniesRaw(destWHT, baseDict) {
   const fundMap = await fetchFundamentals()
 
   // Deduplicar y excluir tickers no invertibles (VIX, etc.)

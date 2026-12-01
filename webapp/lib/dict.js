@@ -7,6 +7,7 @@
 //              campos (edición); si no, lo añade como empresa nueva.
 import { createClient } from '@supabase/supabase-js'
 import { DICT } from '@/data/dict'
+import { memoAsync } from '@/lib/memo'
 
 function sb() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY)
@@ -31,10 +32,14 @@ export function applyDictOverrides(base, overrides) {
   return [...map.values()]
 }
 
+// 60 s de caché: lo leen casi todas las páginas y cambia solo cuando el admin edita el DICT.
 export async function getDictOverrides() {
   try {
-    const { data } = await sb().from('dict_overrides').select('*')
-    return data || []
+    return await memoAsync('dict:overrides', 60 * 1000, async () => {
+      const { data, error } = await sb().from('dict_overrides').select('*')
+      if (error) throw error
+      return data || []
+    })
   } catch { return [] }
 }
 

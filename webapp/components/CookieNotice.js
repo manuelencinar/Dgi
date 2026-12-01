@@ -22,7 +22,7 @@ export default function CookieNotice() {
   if (!show) return null
 
   return (
-    <div style={{
+    <div data-cookie-notice style={{
       position: 'fixed', left: 12, right: 12, bottom: 12, zIndex: 200,
       maxWidth: 640, margin: '0 auto',
       background: 'var(--bg-elev)', border: '1px solid var(--border-strong)',

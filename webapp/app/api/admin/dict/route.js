@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireAdmin, serviceClient } from '@/lib/admin'
 import { DICT } from '@/data/dict'
 import { getEffectiveDict } from '@/lib/dict'
+import { clearMemo } from '@/lib/memo'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,6 +96,7 @@ export async function POST(request) {
     })
   } catch {}
 
+  clearMemo('dict:'); clearMemo('screener:')
   return NextResponse.json({ ok: true, ticker, action })
 }
 
@@ -138,6 +140,7 @@ export async function PUT(request) {
     await sb.from('admin_logs').insert({ event_type: 'dict_override', description: `Ticker ${oldTicker} → ${newTicker} (migrado en todas las tablas)`, status: 'ok' })
   } catch {}
 
+  clearMemo('dict:'); clearMemo('screener:')
   return NextResponse.json({ ok: true, oldTicker, newTicker })
 }
 
@@ -154,5 +157,6 @@ export async function DELETE(request) {
   const sb = serviceClient()
   const { error } = await sb.from('dict_overrides').delete().eq('ticker', ticker)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  clearMemo('dict:'); clearMemo('screener:')
   return NextResponse.json({ ok: true, ticker })
 }
