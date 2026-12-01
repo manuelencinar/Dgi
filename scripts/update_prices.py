@@ -89,84 +89,95 @@ def get_fx_tickers() -> list[str]:
 # ══════════════════════════════════════════════════════════════════════════
 # DESCARGA MASIVA DE PRECIOS
 # ══════════════════════════════════════════════════════════════════════════
+def _parse_batch(raw, batch) -> dict:
+    """Extrae {ticker: {fecha: cierre}} de un DataFrame de yf.download (group_by='ticker')."""
+    out = {}
+    if raw is None or raw.empty:
+        return out
+    cols = raw.columns.get_level_values(0) if getattr(raw.columns, "nlevels", 1) > 1 else None
+    for ticker in batch:
+        try:
+            if cols is None:
+                close_series = raw["Close"] if len(batch) == 1 else None
+            elif ticker in cols:
+                close_series = raw[ticker]["Close"]
+            else:
+                continue
+            if close_series is None:
+                continue
+            ticker_data = {}
+            for dt, price in close_series.items():
+                if price == price and price > 0:  # skip NaN
+                    date_str = str(dt.date()) if hasattr(dt, 'date') else str(dt)[:10]
+                    ticker_data[date_str] = round(float(price), 4)
+            if ticker_data:
+                out[ticker] = ticker_data
+        except Exception:
+            pass
+    return out
+
+
+def _download_round(tickers: list[str], period: str, batch_size: int, threads: int, pause: float) -> dict:
+    """Una pasada de descarga en lotes. Yahoo limita las peticiones: lotes pequeños + pocos hilos."""
+    got = {}
+    total_batches = (len(tickers) - 1) // batch_size + 1
+    for i in range(0, len(tickers), batch_size):
+        batch = tickers[i:i + batch_size]
+        n = i // batch_size + 1
+        if n == 1 or n % 5 == 0 or n == total_batches:
+            log.info(f"  Lote {n}/{total_batches} ({len(batch)} tickers) · acumulado {len(got)}")
+        try:
+            if len(batch) == 1:
+                hist = yf.Ticker(batch[0]).history(period=period)
+                if hist is not None and not hist.empty:
+                    d = {str(dt.date()): round(float(px), 4) for dt, px in hist["Close"].items() if px == px and px > 0}
+                    if d:
+                        got[batch[0]] = d
+            else:
+                raw = yf.download(batch, period=period, group_by="ticker", auto_adjust=True,
+                                  progress=False, threads=threads)
+                got.update(_parse_batch(raw, batch))
+        except Exception as e:
+            log.warning(f"  Error en lote {n}: {e}")
+        if i + batch_size < len(tickers):
+            time.sleep(pause)
+    return got
+
+
 def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
     """
-    Descarga precios de cierre de todos los tickers en una sola llamada.
+    Descarga precios de cierre de todos los tickers.
     Devuelve dict: {ticker: {date_str: price}}
+
+    Yahoo throttlea las descargas masivas desde GitHub Actions: con lotes de 500 y muchos
+    hilos devolvía "No data found" para más de la mitad. Ahora: lotes de 100 con 4 hilos y
+    hasta 3 pasadas de reintento (lotes cada vez más pequeños y más pausa) sobre lo que falte.
     """
     if not tickers:
         return {}
 
     log.info(f"Descargando precios de {len(tickers)} tickers en bulk...")
     period = f"{max(days + 2, 5)}d"  # Buffer extra para fines de semana
+    tickers = list(dict.fromkeys(tickers))
 
+    all_data = {}
+    # (tamaño de lote, hilos, pausa entre lotes)
+    rounds = [(100, 4, 1.5), (40, 2, 3.0), (15, 1, 4.0)]
     try:
-        # Dividir en lotes de 500 para evitar URLs demasiado largas
-        batch_size = 500
-        all_data = {}
-
-        for i in range(0, len(tickers), batch_size):
-            batch = tickers[i:i + batch_size]
-            log.info(f"  Lote {i//batch_size + 1}/{(len(tickers)-1)//batch_size + 1} "
-                    f"({len(batch)} tickers)")
-            try:
-                if len(batch) == 1:
-                    # yfinance descarga individual para un solo ticker
-                    t = yf.Ticker(batch[0])
-                    hist = t.history(period=period)
-                    if hist is not None and not hist.empty:
-                        all_data[batch[0]] = {
-                            str(dt.date()): round(float(price), 4)
-                            for dt, price in hist["Close"].items()
-                            if price == price  # skip NaN
-                        }
-                else:
-                    raw = yf.download(
-                        batch,
-                        period=period,
-                        group_by="ticker",
-                        auto_adjust=True,
-                        progress=False,
-                        threads=True,
-                    )
-
-                    if raw.empty:
-                        log.warning(f"  Lote {i//batch_size + 1}: sin datos")
-                        continue
-
-                    # Procesar resultados
-                    for ticker in batch:
-                        try:
-                            if len(batch) == 1:
-                                close_series = raw["Close"]
-                            else:
-                                if ticker not in raw.columns.get_level_values(0):
-                                    continue
-                                close_series = raw[ticker]["Close"]
-
-                            ticker_data = {}
-                            for dt, price in close_series.items():
-                                if price == price and price > 0:  # skip NaN
-                                    date_str = str(dt.date()) if hasattr(dt, 'date') else str(dt)[:10]
-                                    ticker_data[date_str] = round(float(price), 4)
-
-                            if ticker_data:
-                                all_data[ticker] = ticker_data
-                        except Exception:
-                            pass
-
-            except Exception as e:
-                log.warning(f"  Error en lote {i//batch_size + 1}: {e}")
-
-            if i + batch_size < len(tickers):
-                time.sleep(1)  # Pausa entre lotes
-
+        for r, (bs, th, pause) in enumerate(rounds, 1):
+            missing = [t for t in tickers if t not in all_data]
+            if not missing:
+                break
+            if r > 1:
+                log.info(f"Pasada {r}: reintentando {len(missing)} tickers sin datos (lotes de {bs})")
+                time.sleep(10)
+            all_data.update(_download_round(missing, period, bs, th, pause))
+            log.info(f"  Pasada {r}: {len(all_data)}/{len(tickers)} tickers con precio")
         log.info(f"✓ Precios obtenidos para {len(all_data)}/{len(tickers)} tickers")
         return all_data
-
     except Exception as e:
         log.error(f"Error en descarga bulk: {e}")
-        return {}
+        return all_data
 
 
 def download_fx_rates(days: int = 2) -> dict:
