@@ -922,31 +922,8 @@ export default function PortfolioPage({ isPremium }) {
     const fundMap  = Object.fromEntries((funds || []).map(f => [f.ticker, f]))
     const fundsMap = Object.fromEntries((fundsData || []).map(f => [f.ticker, f]))
 
-    // Precios frescos: el endpoint sirve de daily_prices y refresca de Yahoo los
-    // tickers desactualizados (en una sola llamada), archivándolos. Así la cartera
-    // muestra el precio actual sin tener que visitar la ficha de cada empresa.
-    let dailyPricesMap = {}
-    try {
-      const res  = await fetch('/api/precios', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tickers: [...stockTickers, ...fundTickers] }),
-      })
-      const json = await res.json().catch(() => ({}))
-      dailyPricesMap = json.prices || {}
-    } catch {}
-
-    // Inyectar precios frescos en fundMap y fundsMap. Si el refresco falló y el
-    // cierre guardado es más viejo que el precio que ya teníamos, se conserva el
-    // nuestro (shouldReplacePrice) — si no, la cartera podía RETROCEDER a un
-    // precio de hace días.
-    for (const ticker of Object.keys(dailyPricesMap)) {
-      const dp = dailyPricesMap[ticker]
-      if (fundMap[ticker]  && shouldReplacePrice(dp, fundMap[ticker].updated_at))  fundMap[ticker]  = { ...fundMap[ticker],  current_price: dp.price }
-      if (fundsMap[ticker] && shouldReplacePrice(dp, fundsMap[ticker].updated_at)) fundsMap[ticker] = { ...fundsMap[ticker], current_price: dp.price }
-    }
-
     // Coste real por acción (incluye comisiones de compra) + YoC sobre coste real
-    const enr = enrichPositions(positions, fundMap, fundsMap).map(p => {
+    const buildEnr = () => enrichPositions(positions, fundMap, fundsMap).map(p => {
       // Comisión: el override manual de la posición (editado desde la cartera)
       // prevalece sobre la suma de comisiones de las transacciones.
       const comm = (p.commission != null && p.commission !== '') ? Number(p.commission) : (commByTicker[p.ticker] || 0)
@@ -969,8 +946,31 @@ export default function PortfolioPage({ isPremium }) {
         divG1y: lastDivGrowth(f?.div_history),
       }
     })
-    setEnriched(enr)
+
+    // Primer pintado con los datos guardados; los precios frescos se piden después.
+    setEnriched(buildEnr())
     setLoading(false)
+
+    // Precios frescos: el endpoint sirve de daily_prices y refresca de Yahoo los
+    // tickers desactualizados (en una sola llamada), archivándolos. Va EN SEGUNDO
+    // PLANO para no bloquear el primer pintado (en móvil tardaba varios segundos).
+    // Si el refresco falla y el cierre guardado es más viejo que el precio que ya
+    // teníamos, se conserva el nuestro (shouldReplacePrice).
+    try {
+      const res  = await fetch('/api/precios', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tickers: [...stockTickers, ...fundTickers] }),
+      })
+      const json = await res.json().catch(() => ({}))
+      const dailyPricesMap = json.prices || {}
+      let changed = false
+      for (const ticker of Object.keys(dailyPricesMap)) {
+        const dp = dailyPricesMap[ticker]
+        if (fundMap[ticker]  && shouldReplacePrice(dp, fundMap[ticker].updated_at))  { fundMap[ticker]  = { ...fundMap[ticker],  current_price: dp.price }; changed = true }
+        if (fundsMap[ticker] && shouldReplacePrice(dp, fundsMap[ticker].updated_at)) { fundsMap[ticker] = { ...fundsMap[ticker], current_price: dp.price }; changed = true }
+      }
+      if (changed) setEnriched(buildEnr())
+    } catch {}
   }
 
   useEffect(() => { load() }, [])

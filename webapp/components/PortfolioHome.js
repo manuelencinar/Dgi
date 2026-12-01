@@ -66,17 +66,21 @@ export default function PortfolioHome() {
       const fundMap = Object.fromEntries((funds || []).map(f => [f.ticker, f]))
       const fundsMap = Object.fromEntries((fundsData || []).map(f => [f.ticker, f]))
 
-      // Precios frescos
-      try {
-        const res = await fetch('/api/precios', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tickers: [...stockTickers, ...fundTickers] }) })
-        const json = await res.json().catch(() => ({}))
-        for (const t of Object.keys(json.prices || {})) {
-          const dp = json.prices[t]
-          // Solo si es igual de reciente o más que el precio que ya teníamos.
-          if (fundMap[t]  && shouldReplacePrice(dp, fundMap[t].updated_at))  fundMap[t]  = { ...fundMap[t],  current_price: dp.price }
-          if (fundsMap[t] && shouldReplacePrice(dp, fundsMap[t].updated_at)) fundsMap[t] = { ...fundsMap[t], current_price: dp.price }
-        }
-      } catch {}
+      // Precios frescos: en segundo plano (no bloquea el primer pintado). Al llegar se recalcula.
+      const pricesP = (async () => {
+        try {
+          const res = await fetch('/api/precios', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tickers: [...stockTickers, ...fundTickers] }) })
+          const json = await res.json().catch(() => ({}))
+          let changed = false
+          for (const t of Object.keys(json.prices || {})) {
+            const dp = json.prices[t]
+            // Solo si es igual de reciente o más que el precio que ya teníamos.
+            if (fundMap[t]  && shouldReplacePrice(dp, fundMap[t].updated_at))  { fundMap[t]  = { ...fundMap[t],  current_price: dp.price }; changed = true }
+            if (fundsMap[t] && shouldReplacePrice(dp, fundsMap[t].updated_at)) { fundsMap[t] = { ...fundsMap[t], current_price: dp.price }; changed = true }
+          }
+          return changed
+        } catch { return false }
+      })()
 
       const settings = settingsRes?.settings || {}
       const destWHT = resolveDestWHT(settings)
@@ -85,6 +89,9 @@ export default function PortfolioHome() {
       const cashBalance = cashRes?.ready !== false ? (Number(cashRes?.balance) || 0) : 0
       const cashRate = Number(cashRes?.rate) || 0
 
+      let fxCache = null
+      let firstPaint = true
+      const compute = async () => {
       const enriched = enrichPositions(positions, fundMap, fundsMap)
       const summary = calcSummary(enriched)
       const fiscal = calcFiscal(enriched, whtOverrides, destWHT)
@@ -92,10 +99,13 @@ export default function PortfolioHome() {
 
       // FX para el calendario
       const currencies = [...new Set(enriched.map(p => p.currency || 'EUR'))].filter(c => c && c !== 'EUR')
-      const fxEntries = await Promise.all(currencies.map(async c => {
-        try { const r = await getLatestExchangeRate(c, 'EUR'); return [c, r?.rate ?? null] } catch { return [c, null] }
-      }))
-      const fx = Object.fromEntries(fxEntries.filter(([, r]) => r != null))
+      if (!fxCache) {
+        const fxEntries = await Promise.all(currencies.map(async c => {
+          try { const r = await getLatestExchangeRate(c, 'EUR'); return [c, r?.rate ?? null] } catch { return [c, null] }
+        }))
+        fxCache = Object.fromEntries(fxEntries.filter(([, r]) => r != null))
+      }
+      const fx = fxCache
       const cal = buildDividendCalendar(enriched, fundMap, fx, destWHT, { whtOverrides })
 
       const monthlyNet = cal.months.map(m => m.entries.reduce((s, e) => s + (e.netEUR || 0), 0))
@@ -159,7 +169,12 @@ export default function PortfolioHome() {
         currentMonth: now.getMonth(),
         companies: enriched.length,
       })
-      setExpDraft(monthlyExpenses ? String(monthlyExpenses) : '')
+      if (firstPaint) setExpDraft(monthlyExpenses ? String(monthlyExpenses) : '')
+      firstPaint = false
+      }
+      await compute()
+      // Si llegaron precios más recientes, recalcula (sin parpadeo: mismo estado, valores nuevos).
+      if (await pricesP && !cancel) await compute()
     })().catch(() => { if (!cancel) setState({ empty: true }) })
     return () => { cancel = true }
   }, [sb])
