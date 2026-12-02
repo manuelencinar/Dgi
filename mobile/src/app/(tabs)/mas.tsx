@@ -4,6 +4,9 @@ import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
 import { Button, Card, Group, Pill, Row, Screen, SectionHeader, Txt } from '@/components/ui'
 import { useAuth } from '@/hooks/auth'
+import { useUpdates } from '@/hooks/updates'
+import { currentVersionCode, currentVersionName, updatesSupported } from '@/lib/updates'
+import { useState } from 'react'
 import { colors, space } from '@/lib/theme'
 
 const LINKS: { label: string; url: string; icon: keyof typeof Ionicons.glyphMap }[] = [
@@ -15,6 +18,13 @@ const LINKS: { label: string; url: string; icon: keyof typeof Ionicons.glyphMap 
 
 export default function MasScreen() {
   const { me, signOut } = useAuth()
+  const { check, checking } = useUpdates()
+  const [msg, setMsg] = useState<string | null>(null)
+  const buscar = async () => {
+    setMsg(null)
+    const nueva = await check(true)
+    if (!nueva) setMsg('Tienes la última versión.')
+  }
   return (
     <Screen>
       <View style={{ gap: space.md }}>
@@ -53,6 +63,22 @@ export default function MasScreen() {
             </Row>
           ))}
         </Group>
+
+        {updatesSupported ? (
+          <>
+            <SectionHeader title="Aplicación" />
+            <Group>
+              <Row onPress={checking ? undefined : buscar}>
+                <Ionicons name="cloud-download-outline" size={20} color={colors.muted} />
+                <View style={{ flex: 1 }}>
+                  <Txt v="body" style={{ color: colors.textStrong }}>{checking ? 'Buscando…' : 'Buscar actualizaciones'}</Txt>
+                  <Txt v="small" style={{ fontSize: 12.5 }}>{msg ?? `Versión ${currentVersionName() || '—'} (${currentVersionCode() || '—'})`}</Txt>
+                </View>
+                <Ionicons name="refresh" size={18} color={colors.faint} />
+              </Row>
+            </Group>
+          </>
+        ) : null}
 
         <Txt v="small" style={{ textAlign: 'center', marginTop: space.md }}>
           EverDiv {Constants.expoConfig?.version ?? ''} · La información es orientativa y no constituye asesoramiento financiero.

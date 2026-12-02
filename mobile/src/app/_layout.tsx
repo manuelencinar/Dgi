@@ -8,6 +8,7 @@ import {
   useFonts, Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold, Figtree_700Bold, Figtree_800ExtraBold,
 } from '@expo-google-fonts/figtree'
 import { AuthProvider, useAuth } from '@/hooks/auth'
+import { UpdatesProvider } from '@/hooks/updates'
 import { colors } from '@/lib/theme'
 
 SplashScreen.preventAutoHideAsync().catch(() => {})
@@ -36,7 +37,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <Root />
+        <UpdatesProvider>
+          <Root />
+        </UpdatesProvider>
       </AuthProvider>
     </SafeAreaProvider>
   )

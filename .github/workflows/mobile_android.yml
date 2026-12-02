@@ -2,7 +2,13 @@ name: App Android (nativa)
 
 # Compila el APK de la app nativa (mobile/) en Linux. En Windows el límite de 260 caracteres de las rutas
 # rompe la compilación de C++ de React Native (ver mobile/README.md), así que se compila aquí.
-# El APK sale firmado con la clave debug de Expo (SOLO PRUEBAS). Para Play hay que firmar con el keystore de subida.
+#
+# ACTUALIZACIONES AUTOMÁTICAS: cada compilación lleva un versionCode creciente y publica el APK + latest.json en la
+# release fija `android-latest`. La app (src/hooks/updates.tsx) consulta /api/mobile/v1/app-version, que lee ese
+# latest.json, y ofrece descargar e instalar la versión nueva. Android exige que el usuario confirme la instalación.
+#
+# El APK sale firmado con la clave debug de Expo, que es la MISMA en todas las compilaciones (por eso Android
+# acepta actualizar encima) — SOLO para pruebas. Para Play hay que firmar con el keystore de subida.
 
 on:
   workflow_dispatch:
@@ -12,6 +18,19 @@ on:
         required: false
         default: 'arm64-v8a'
         type: string
+      min_version_code:
+        description: 'Opcional: versionCode mínimo soportado. Las versiones anteriores verán la actualización como OBLIGATORIA'
+        required: false
+        default: ''
+        type: string
+      notes:
+        description: 'Opcional: novedades (una por línea). Si se deja vacío, se usan los últimos commits de mobile/'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -24,8 +43,13 @@ jobs:
       EXPO_PUBLIC_API_URL: https://www.everdiv.com
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+      # versionCode creciente en cada ejecución (empieza muy por encima del 100 de las compilaciones antiguas)
+      EXPO_VERSION_CODE: ${{ 1000 + github.run_number }}
+      EXPO_VERSION_NAME: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 30
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -45,3 +69,29 @@ jobs:
           name: everdiv-android-apk
           path: mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publicar release android-latest (APK + latest.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_NOTES: ${{ inputs.notes }}
+          IN_MIN: ${{ inputs.min_version_code }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../release && cp android/app/build/outputs/apk/release/app-release.apk ../release/everdiv.apk
+          SIZE=$(stat -c%s ../release/everdiv.apk)
+          if [ -n "${IN_NOTES}" ]; then
+            NOTES=$(printf '%s\n' "${IN_NOTES}" | jq -R . | jq -s 'map(select(length>0))')
+          else
+            NOTES=$(git log -6 --pretty=%s -- . | sed 's/^[A-Za-zÁ-ú ]*: //' | cut -c1-110 | jq -R . | jq -s 'map(select(length>0))')
+          fi
+          jq -n \
+            --argjson code "${EXPO_VERSION_CODE}" --arg name "${EXPO_VERSION_NAME}" \
+            --arg url "https://github.com/${{ github.repository }}/releases/download/android-latest/everdiv.apk" \
+            --argjson notes "${NOTES}" --argjson size "${SIZE}" --arg min "${IN_MIN}" \
+            '{versionCode:$code, versionName:$name, apkUrl:$url, notes:$notes, sizeBytes:$size}
+             + (if $min != "" then {minVersionCode:($min|tonumber)} else {} end)' > ../release/latest.json
+          cat ../release/latest.json
+          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest \
+            --title "App Android (última versión)" --prerelease \
+            --notes "APK de la app nativa. No instalar a mano salvo para pruebas: la app se actualiza sola."
+          gh release upload android-latest ../release/everdiv.apk ../release/latest.json --clobber
