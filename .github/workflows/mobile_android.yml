@@ -83,7 +83,7 @@ jobs:
           if [ -n "${IN_NOTES}" ]; then
             NOTES=$(printf '%s\n' "${IN_NOTES}" | jq -R . | jq -s 'map(select(length>0))')
           else
-            NOTES=$(git log -6 --pretty=%s -- . | sed 's/^[A-Za-zÁ-ú ]*: //' | cut -c1-110 | jq -R . | jq -s 'map(select(length>0))')
+            NOTES=$(git log -6 --pretty=%s -- . | cut -c1-110 | jq -R . | jq -s 'map(select(length>0))')
           fi
           jq -n \
             --argjson code "${EXPO_VERSION_CODE}" --arg name "${EXPO_VERSION_NAME}" \
