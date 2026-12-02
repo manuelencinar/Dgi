@@ -24,7 +24,7 @@ on:
         default: ''
         type: string
       notes:
-        description: 'Opcional: novedades (una por línea). Si se deja vacío, se usan los últimos commits de mobile/'
+        description: 'Opcional: novedades (una por línea). Si se deja vacío: «Mejoras de rendimiento y correcciones»'
         required: false
         default: ''
         type: string
@@ -83,7 +83,7 @@ jobs:
           if [ -n "${IN_NOTES}" ]; then
             NOTES=$(printf '%s\n' "${IN_NOTES}" | jq -R . | jq -s 'map(select(length>0))')
           else
-            NOTES=$(git log -6 --pretty=%s -- . | cut -c1-110 | jq -R . | jq -s 'map(select(length>0))')
+            NOTES='["Mejoras de rendimiento y correcciones"]'   # texto neutro: los commits son técnicos; usa el campo notes para novedades reales
           fi
           jq -n \
             --argjson code "${EXPO_VERSION_CODE}" --arg name "${EXPO_VERSION_NAME}" \
