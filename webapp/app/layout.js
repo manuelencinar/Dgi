@@ -56,6 +56,9 @@ export default function RootLayout({ children }) {
           a,button,summary,[role="button"],input,select,textarea{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
           html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
           @media (max-width:759px){button,[role="button"],nav a{-webkit-user-select:none;user-select:none}}
+          /* Ejes de recharts más legibles (contraste) en los gráficos aún no migrados al kit. */
+          .recharts-cartesian-axis-tick-value{fill:var(--text-muted)}
+          .recharts-legend-item-text{color:var(--text)!important}
           .recharts-wrapper:focus,.recharts-wrapper:focus-visible,
           .recharts-surface,.recharts-surface:focus,.recharts-surface:focus-visible,
           .recharts-wrapper svg:focus,.recharts-wrapper *:focus,.recharts-wrapper *:focus-visible,

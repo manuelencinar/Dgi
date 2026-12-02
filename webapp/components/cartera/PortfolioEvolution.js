@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useMemo } from 'react'
 import { ComposedChart, Bar, Line, Area, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from 'recharts'
+import { useAxes } from '@/components/charts/kit'
 
 const CARD = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 20 }
 const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
@@ -18,11 +19,15 @@ export default function PortfolioEvolution({ isPremium, summary }) {
   const [mode, setMode] = useState('eur')     // 'eur' | 'pct'
   const [showDivs, setShowDivs] = useState(true)
   const [height, setHeight] = useState(280)
+  const ax = useAxes({ yWidth: 40 })
+  // Colores del tema resueltos (el SVG no resuelve var() en atributos → sin barras/leyendas negras).
+  const { c } = ax
+  const BLUE = c.blue, GREEN = c.positive, ORANGE = c.warning, RED = c.negative, TEAL = c.teal
 
   useEffect(() => {
     if (typeof window === 'undefined') return
     const mq = window.matchMedia('(max-width: 640px)')
-    const apply = () => setHeight(mq.matches ? 220 : 280)
+    const apply = () => setHeight(mq.matches ? 250 : 290)
     apply(); mq.addEventListener?.('change', apply)
     return () => mq.removeEventListener?.('change', apply)
   }, [])
@@ -142,49 +147,49 @@ export default function PortfolioEvolution({ isPremium, summary }) {
       ) : (
         <>
           <ResponsiveContainer width="100%" height={height}>
-            <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-3)" />
-              <XAxis dataKey="name" stroke="var(--text-faint)" fontSize={10} tickLine={false} />
-              <YAxis stroke="var(--text-faint)" fontSize={10} tickLine={false} tickFormatter={mode === 'pct' ? (v => `${v}%`) : axisEUR} />
-              <Tooltip content={<EvoTooltip year={year} mode={mode} hasDivs={hasDivs} />} cursor={{ fill: 'var(--surface-2)' }} />
+            <ComposedChart data={chartData} margin={ax.margin} barCategoryGap="22%">
+              <CartesianGrid {...ax.grid} />
+              <XAxis dataKey="name" {...ax.x} interval={ax.mobile ? 1 : 0} />
+              <YAxis {...ax.y} tickFormatter={mode === 'pct' ? (v => `${v}%`) : axisEUR} />
+              <Tooltip content={<EvoTooltip year={year} mode={mode} hasDivs={hasDivs} />} cursor={ax.cursor} wrapperStyle={ax.tooltipWrap} allowEscapeViewBox={{ x: false, y: true }} />
 
               {mode === 'eur' ? (
                 <>
-                  <Bar dataKey="mv" radius={[3, 3, 0, 0]} maxBarSize={48}>
-                    {chartData.map((d, i) => <Cell key={i} fill={d.noData ? 'var(--surface-3)' : d.positive ? BLUE : RED} fillOpacity={0.85} />)}
+                  <Bar dataKey="mv" radius={[5, 5, 0, 0]} maxBarSize={40}>
+                    {chartData.map((d, i) => <Cell key={i} fill={d.noData ? c.surface3 : d.positive ? BLUE : RED} fillOpacity={0.9} />)}
                   </Bar>
                   {/* Banda gain/loss entre valor y capital (verde si valor>capital, roja si <) */}
                   <Area dataKey="bandBase" stackId="band" stroke="none" fill="none" fillOpacity={0} isAnimationActive={false} />
                   <Area dataKey="gain" stackId="band" stroke="none" fill={GREEN} fillOpacity={0.16} isAnimationActive={false} />
                   <Area dataKey="loss" stackId="band" stroke="none" fill={RED} fillOpacity={0.16} isAnimationActive={false} />
-                  <Line dataKey="inv" stroke={GREEN} strokeWidth={2} dot={{ r: 2.5, fill: GREEN }} isAnimationActive={false} connectNulls />
-                  {hasDivs && showDivs && <Line dataKey="divAccum" stroke={ORANGE} strokeWidth={1.5} strokeDasharray="5 4" dot={{ r: 2, fill: ORANGE }} isAnimationActive={false} />}
-                  {hasRealized && <Line dataKey="realized" stroke={TEAL} strokeWidth={1.5} strokeDasharray="2 3" dot={{ r: 2, fill: TEAL }} isAnimationActive={false} />}
+                  <Line dataKey="inv" stroke={GREEN} strokeWidth={2.5} dot={{ r: 3.5, fill: GREEN, strokeWidth: 0 }} isAnimationActive={false} connectNulls />
+                  {hasDivs && showDivs && <Line dataKey="divAccum" stroke={ORANGE} strokeWidth={2.5} strokeDasharray="5 4" dot={{ r: 3, fill: ORANGE, strokeWidth: 0 }} isAnimationActive={false} />}
+                  {hasRealized && <Line dataKey="realized" stroke={TEAL} strokeWidth={2.5} strokeDasharray="2 3" dot={{ r: 3, fill: TEAL, strokeWidth: 0 }} isAnimationActive={false} />}
                 </>
               ) : (
                 <>
-                  <ReferenceLine y={0} stroke={GREEN} strokeWidth={1.5} />
-                  <Bar dataKey="retPct" radius={[3, 3, 0, 0]} maxBarSize={48}>
-                    {chartData.map((d, i) => <Cell key={i} fill={d.noData ? 'var(--surface-3)' : d.retPct >= 0 ? GREEN : RED} fillOpacity={0.85} />)}
+                  <ReferenceLine y={0} stroke={c.textMuted} strokeWidth={1} />
+                  <Bar dataKey="retPct" radius={[5, 5, 0, 0]} maxBarSize={40}>
+                    {chartData.map((d, i) => <Cell key={i} fill={d.noData ? c.surface3 : d.retPct >= 0 ? GREEN : RED} fillOpacity={0.9} />)}
                   </Bar>
-                  {hasDivs && showDivs && <Line dataKey="divPct" stroke={ORANGE} strokeWidth={1.5} strokeDasharray="5 4" dot={{ r: 2, fill: ORANGE }} isAnimationActive={false} />}
-                  {hasRealized && <Line dataKey="realizedPct" stroke={TEAL} strokeWidth={1.5} strokeDasharray="2 3" dot={{ r: 2, fill: TEAL }} isAnimationActive={false} />}
+                  {hasDivs && showDivs && <Line dataKey="divPct" stroke={ORANGE} strokeWidth={2.5} strokeDasharray="5 4" dot={{ r: 3, fill: ORANGE, strokeWidth: 0 }} isAnimationActive={false} />}
+                  {hasRealized && <Line dataKey="realizedPct" stroke={TEAL} strokeWidth={2.5} strokeDasharray="2 3" dot={{ r: 3, fill: TEAL, strokeWidth: 0 }} isAnimationActive={false} />}
                 </>
               )}
             </ComposedChart>
           </ResponsiveContainer>
 
-          {/* Leyenda */}
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 8, fontSize: 10.5, color: 'var(--text-faint)', alignItems: 'center' }}>
-            <span><span style={{ display: 'inline-block', width: 10, height: 10, background: BLUE, borderRadius: 2, marginRight: 5 }} />Valor de mercado</span>
-            <span><span style={{ display: 'inline-block', width: 12, height: 0, borderTop: `2px solid ${GREEN}`, marginRight: 5, verticalAlign: 'middle' }} />Capital invertido</span>
+          {/* Leyenda (chips; el de dividendos es un interruptor) */}
+          <div style={{ display: 'flex', gap: '8px 16px', flexWrap: 'wrap', marginTop: 10, fontSize: 12, color: 'var(--text)', alignItems: 'center', fontWeight: 600 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 10, height: 10, background: BLUE, borderRadius: 3 }} />Valor de mercado</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 16, height: 0, borderTop: `3px solid ${GREEN}`, borderRadius: 2 }} />Capital invertido</span>
             {hasDivs && (
-              <button onClick={() => setShowDivs(s => !s)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: showDivs ? 'var(--warning)' : 'var(--text-faintest)', fontSize: 10.5, padding: 0, display: 'inline-flex', alignItems: 'center' }}>
-                <span style={{ display: 'inline-block', width: 12, height: 0, borderTop: `2px dashed ${ORANGE}`, marginRight: 5, verticalAlign: 'middle', opacity: showDivs ? 1 : 0.4 }} />Dividendos acumulados {showDivs ? '' : '(oculto)'}
+              <button onClick={() => setShowDivs(s => !s)} aria-pressed={showDivs} style={{ background: 'none', border: 0, cursor: 'pointer', color: showDivs ? 'var(--text)' : 'var(--text-faint)', fontSize: 12, fontWeight: 600, fontFamily: 'inherit', padding: '4px 0', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <i style={{ width: 16, height: 0, borderTop: `3px dashed ${ORANGE}`, opacity: showDivs ? 1 : 0.4, borderRadius: 2 }} />Dividendos acumulados {showDivs ? '' : '(oculto)'}
               </button>
             )}
             {hasRealized && (
-              <span style={{ color: 'var(--text-faint)' }}><span style={{ display: 'inline-block', width: 12, height: 0, borderTop: `2px dotted ${TEAL}`, marginRight: 5, verticalAlign: 'middle' }} />Resultado realizado</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 16, height: 0, borderTop: `3px dotted ${TEAL}`, borderRadius: 2 }} />Resultado realizado</span>
             )}
           </div>
 

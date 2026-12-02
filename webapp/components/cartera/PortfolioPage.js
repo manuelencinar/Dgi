@@ -2,7 +2,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, LabelList } from 'recharts'
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, LabelList, CartesianGrid } from 'recharts'
+import { ChartFrame, TipBox, useAxes } from '@/components/charts/kit'
 import { createClient } from '@/lib/supabase/client'
 import CompanyLogo from '@/components/CompanyLogo'
 import {
@@ -90,27 +91,40 @@ function Modal({ onClose, title, children }) {
 // ── Donut chart ────────────────────────────────────────────────────────────
 function DonutChart({ data, title }) {
   if (!data?.length) return null
+  const total = data.reduce((s, d) => s + (d.value || 0), 0) || 1
+  const top = data[0]
   return (
-    <div style={{ textAlign: 'center' }}>
-      <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>{title}</p>
-      <ResponsiveContainer width="100%" height={160}>
-        <PieChart>
-          <Pie data={data} cx="50%" cy="50%" innerRadius={42} outerRadius={68} dataKey="value" paddingAngle={2}>
-            {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-          </Pie>
-          <Tooltip
-            contentStyle={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 11 }}
-            formatter={(v, n) => [`${v.toFixed(1)}%`, n]}
-          />
-        </PieChart>
-      </ResponsiveContainer>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', justifyContent: 'center', marginTop: 6 }}>
-        {data.slice(0, 6).map((d, i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: 'var(--text-muted)' }}>
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: COLORS[i % COLORS.length], flexShrink: 0 }} />
-            {d.name}: {d.value.toFixed(0)}%
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, padding: '14px 14px 12px' }}>
+      <p style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-strong)', margin: '0 0 6px' }}>{title}</p>
+      <div style={{ position: 'relative' }}>
+        <ResponsiveContainer width="100%" height={190}>
+          <PieChart>
+            <Pie data={data} cx="50%" cy="50%" innerRadius={54} outerRadius={80} dataKey="value" paddingAngle={2} stroke="none">
+              {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+            </Pie>
+            <Tooltip
+              wrapperStyle={{ outline: 'none', zIndex: 20 }}
+              contentStyle={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 12, fontSize: 12.5, padding: '8px 12px' }}
+              itemStyle={{ color: 'var(--text-strong)', fontWeight: 700 }}
+              formatter={(v, n) => [`${v.toFixed(1)}%`, n]}
+            />
+          </PieChart>
+        </ResponsiveContainer>
+        {/* Dato principal en el centro: lo más grande de un vistazo */}
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+          <span style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-strong)', fontVariantNumeric: 'tabular-nums' }}>{(top.value / total * 100).toFixed(0)}%</span>
+          <span style={{ fontSize: 11.5, color: 'var(--text-muted)', maxWidth: 90, textAlign: 'center', lineHeight: 1.2 }}>{top.name}</span>
+        </div>
+      </div>
+      <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+        {data.slice(0, 8).map((d, i) => (
+          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text)' }}>
+            <span style={{ width: 10, height: 10, borderRadius: 3, background: COLORS[i % COLORS.length], flexShrink: 0 }} />
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
+            <b style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--text-strong)' }}>{d.value.toFixed(0)}%</b>
           </div>
         ))}
+        {data.length > 8 && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>+ {data.length - 8} más</span>}
       </div>
     </div>
   )
@@ -131,6 +145,8 @@ function IncomeProjectionCard({ enriched, taxRate, whtOverrides, isPremium }) {
   const [view, setView] = useState('forecast')   // 'forecast' | 'past'
   const [byYear, setByYear] = useState(null)
   const sb = createClient()
+  const ax = useAxes({ yWidth: 38 })
+  const { c, mobile } = ax
 
   const growth = useMemo(() => calcDividendGrowth(enriched), [enriched])
   const proj = useMemo(() => enriched.length ? projectIncome(enriched, { horizon: 10, taxRate, whtOverrides }) : null, [enriched, taxRate, whtOverrides])
@@ -186,10 +202,10 @@ function IncomeProjectionCard({ enriched, taxRate, whtOverrides, isPremium }) {
     .map(r => ({ year: r.year, received: r.received, total: r.received }))
 
   const TabBtn = ({ k, label }) => (
-    <button onClick={() => setView(k)} style={{
-      fontSize: 12, fontWeight: 700, padding: '5px 13px', borderRadius: 7, cursor: 'pointer', fontFamily: 'inherit',
-      border: '1px solid ' + (view === k ? 'rgba(52,211,153,0.5)' : 'var(--border-strong)'),
-      background: view === k ? 'rgba(52,211,153,0.18)' : 'transparent', color: view === k ? 'var(--positive)' : 'var(--text-muted)',
+    <button onClick={() => setView(k)} aria-pressed={view === k} style={{
+      flex: 1, minHeight: 34, fontSize: 12.5, fontWeight: view === k ? 800 : 600, padding: '0 12px', borderRadius: 9, cursor: 'pointer', fontFamily: 'inherit',
+      border: 0, background: view === k ? 'var(--accent-bg)' : 'transparent',
+      color: view === k ? 'var(--accent)' : 'var(--text-muted)', boxShadow: view === k ? 'inset 0 0 0 1px var(--accent)' : 'none',
     }}>{label}</button>
   )
   const Stat = ({ label, value, color }) => (
@@ -208,56 +224,70 @@ function IncomeProjectionCard({ enriched, taxRate, whtOverrides, isPremium }) {
     <div style={{ ...CARD, marginBottom: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
         <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Renta neta por dividendos, €</p>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 2, padding: 3, background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12 }}>
           <TabBtn k="forecast" label="Previsión" />
           <TabBtn k="past" label="Años anteriores" />
         </div>
       </div>
 
       {view === 'forecast' ? (
-        <>
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={forecastData} margin={{ top: 22, right: 6, left: 2, bottom: 0 }}>
-              <XAxis {...axisProps.xaxis} />
-              <YAxis {...axisProps.yaxis} />
-              <Tooltip contentStyle={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 12 }} cursor={{ fill: 'var(--surface-2)' }}
-                formatter={(v, n) => v > 0 ? [fmtEUR(v), n === 'pending' ? 'Estimado del año' : n === 'projected' ? 'Previsión' : 'Cobrado'] : [null, null]} labelFormatter={l => `Año ${l}`} />
-              <Bar dataKey="received" stackId="d" fill="var(--positive)" maxBarSize={48} />
-              <Bar dataKey="pending" stackId="d" fill="var(--positive)" fillOpacity={0.38} radius={[3, 3, 0, 0]} maxBarSize={48} />
-              <Bar dataKey="projected" stackId="d" fill="var(--accent)" fillOpacity={0.55} radius={[3, 3, 0, 0]} maxBarSize={48}>
-                <LabelList dataKey="total" position="top" fill="var(--text)" fontSize={9.5} fontWeight={700} formatter={lblFmt} />
+        <div style={{ marginBottom: 14 }}>
+          <ChartFrame
+            title="Previsión de renta neta" unit="€ / año"
+            subtitle={`${curYear}: cobrado + estimado del año · después, previsión con el crecimiento real del dividendo`}
+            legend={[
+              { label: 'Cobrado', color: c.positive },
+              { label: `Estimado ${curYear}`, color: c.positive },
+              { label: 'Previsión', color: c.accent },
+            ]}
+            height={{ mobile: 250, desktop: 270 }}
+            footer={<Link href="/cartera/proyeccion" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: 700 }}>Ver escenarios →</Link>}
+          >
+            <BarChart data={forecastData} margin={{ ...ax.margin, top: 22 }} barCategoryGap="22%">
+              <CartesianGrid {...ax.grid} />
+              <XAxis dataKey="year" {...ax.x} interval={mobile && forecastData.length > 6 ? 1 : 0} />
+              <YAxis {...ax.y} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}k` : v} />
+              <Tooltip cursor={ax.cursor} wrapperStyle={ax.tooltipWrap} allowEscapeViewBox={{ x: false, y: true }}
+                content={({ active, payload }) => active && payload?.length ? (() => { const d = payload[0].payload; return (
+                  <TipBox title={`Año ${d.year}`} rows={[
+                    { label: 'Cobrado', value: d.received > 0 ? fmtEUR(d.received) : null, color: c.positive },
+                    { label: 'Estimado del año', value: d.pending > 0 ? fmtEUR(d.pending) : null, color: c.positive },
+                    { label: 'Previsión', value: d.projected > 0 ? fmtEUR(d.projected) : null, color: c.accent },
+                    { label: 'Total', value: fmtEUR(d.total) },
+                  ]} />) })() : null} />
+              <Bar dataKey="received" stackId="d" fill={c.positive} maxBarSize={44} />
+              <Bar dataKey="pending" stackId="d" fill={c.positive} fillOpacity={0.4} radius={[5, 5, 0, 0]} maxBarSize={44} />
+              <Bar dataKey="projected" stackId="d" fill={c.accent} fillOpacity={0.6} radius={[5, 5, 0, 0]} maxBarSize={44}>
+                <LabelList dataKey="total" position="top" fill={c.textStrong} fontSize={mobile ? 11 : 11.5} fontWeight={700} formatter={lblFmt} />
               </Bar>
             </BarChart>
-          </ResponsiveContainer>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 2, marginBottom: 14, flexWrap: 'wrap' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-muted)' }}><span style={{ width: 11, height: 11, background: 'var(--positive)', borderRadius: 2 }} />Cobrado</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-muted)' }}><span style={{ width: 11, height: 11, background: 'var(--positive)', opacity: 0.38, borderRadius: 2 }} />Estimado {curYear}</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-muted)' }}><span style={{ width: 11, height: 11, background: 'var(--accent)', opacity: 0.55, borderRadius: 2 }} />Previsión (crece con el CAGR real)</span>
-            <Link href="/cartera/proyeccion" style={{ fontSize: 11, color: 'var(--accent)', textDecoration: 'none', marginLeft: 'auto' }}>Escenarios →</Link>
-          </div>
-        </>
+          </ChartFrame>
+        </div>
       ) : (
-        <>
+        <div style={{ marginBottom: 14 }}>
           {pastData.length === 0 ? (
-            <p style={{ fontSize: 12.5, color: 'var(--text-faint)', padding: '40px 0', textAlign: 'center' }}>Aún no hay dividendos cobrados de años anteriores. Cuando registres o importes cobros pasados, aparecerán aquí.</p>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)', padding: '36px 8px', textAlign: 'center', lineHeight: 1.5 }}>Aún no hay dividendos cobrados de años anteriores. Cuando registres o importes cobros pasados, aparecerán aquí.</p>
           ) : (
-            <ResponsiveContainer width="100%" height={250}>
-              <BarChart data={pastData} margin={{ top: 22, right: 6, left: 2, bottom: 0 }}>
-                <XAxis {...axisProps.xaxis} />
-                <YAxis {...axisProps.yaxis} />
-                <Tooltip contentStyle={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 12 }} cursor={{ fill: 'var(--surface-2)' }}
-                  formatter={v => [fmtEUR(v), 'Cobrado']} labelFormatter={l => `Año ${l}`} />
-                <Bar dataKey="received" fill="var(--positive)" radius={[3, 3, 0, 0]} maxBarSize={54}>
-                  <LabelList dataKey="received" position="top" fill="var(--text)" fontSize={10} fontWeight={700} formatter={lblFmt} />
+            <ChartFrame
+              title="Dividendos cobrados por año" unit="€ netos"
+              subtitle="Lo realmente cobrado, neto de retenciones, en cada año pasado"
+              legend={[{ label: 'Cobrado neto', color: c.positive }]}
+              height={{ mobile: 250, desktop: 270 }}
+            >
+              <BarChart data={pastData} margin={{ ...ax.margin, top: 22 }} barCategoryGap="22%">
+                <CartesianGrid {...ax.grid} />
+                <XAxis dataKey="year" {...ax.x} />
+                <YAxis {...ax.y} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}k` : v} />
+                <Tooltip cursor={ax.cursor} wrapperStyle={ax.tooltipWrap} allowEscapeViewBox={{ x: false, y: true }}
+                  content={({ active, payload }) => active && payload?.length
+                    ? <TipBox title={`Año ${payload[0].payload.year}`} rows={[{ label: 'Cobrado', value: fmtEUR(payload[0].payload.received), color: c.positive }]} /> : null} />
+                <Bar dataKey="received" fill={c.positive} radius={[5, 5, 0, 0]} maxBarSize={48}>
+                  <LabelList dataKey="received" position="top" fill={c.textStrong} fontSize={mobile ? 11 : 11.5} fontWeight={700} formatter={lblFmt} />
                 </Bar>
               </BarChart>
-            </ResponsiveContainer>
+            </ChartFrame>
           )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 2, marginBottom: 14 }}>
-            <span style={{ width: 11, height: 11, background: 'var(--positive)', borderRadius: 2 }} />
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Cobrado neto realmente en cada año pasado</span>
-          </div>
-        </>
+        </div>
       )}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
