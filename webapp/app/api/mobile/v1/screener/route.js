@@ -2,6 +2,7 @@ import { getEffectiveDict } from '@/lib/dict'
 import { buildScreenerCompanies, selectFreeSample } from '@/lib/screener-companies'
 import { resolveDestWHT } from '@/lib/fiscal-es'
 import { dividendTier } from '@/lib/helpers'
+import { sectorInfo } from '@/lib/supersectors'
 import { buyZoneReason, netYieldOf } from '@/lib/screener'
 import {
   FILTER_GROUPS, INIT_FILTERS, MODES, SORTS, MODE_DEFAULT, ALL_SORT_KEYS,
@@ -11,6 +12,7 @@ import { authFromRequest, json } from '@/lib/mobile-auth'
 
 export const dynamic = 'force-dynamic'
 
+const sectorEs = s => sectorInfo(s)?.es || s
 const num = (v, d = null) => { const n = Number(v); return v != null && v !== '' && isFinite(n) ? n : d }
 
 // Screener de la app: MISMOS filtros, modos de ranking y ordenaciones que la web (lib/screener-query.js).
@@ -65,7 +67,8 @@ export async function GET(request) {
     const body = {
       items, total: sorted.length, offset, limit, poolSize: pool.length,
       plan, isSample: !isPremium, universe: all.length, buyZoneCount,
-      mode, sort: sortKey, active: activeFilterLabels(filters),
+      mode, sort: sortKey,
+      active: activeFilterLabels(filters).map(a => (a.k === 'sector' ? { ...a, label: sectorEs(filters.sector) } : a)),
     }
     if (sp.get('schema') === '1') {
       const sectors = [...new Set(pool.map(c => c.s))].filter(Boolean).sort()
@@ -73,7 +76,7 @@ export async function GET(request) {
         groups: FILTER_GROUPS.map(g => ({
           ...g,
           filters: g.filters.map(f => f.key === 'sector'
-            ? { ...f, options: [{ v: 'all', l: 'Todos los sectores' }, ...sectors.map(s => ({ v: s, l: s }))] }
+            ? { ...f, options: [{ v: 'all', l: 'Todos los sectores' }, ...sectors.map(s => ({ v: s, l: sectorEs(s) }))] }
             : f),
         })),
         init: INIT_FILTERS, modes: MODES, sorts: SORTS, modeDefault: MODE_DEFAULT,
