@@ -6,6 +6,7 @@ import {
   AreaChart, Area, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, Legend, ReferenceLine,
 } from 'recharts'
+import { legendContent } from '@/components/charts/kit'
 import { createClient } from '@/lib/supabase/client'
 import { enrichPositions, calcSummary } from '@/lib/portfolio'
 import { projectIncome, calcDRIP } from '@/lib/portfolio-calc'
@@ -254,10 +255,10 @@ export default function ProyeccionPage({ isPremium }) {
           <ResponsiveContainer width="100%" height={300}>
             <AreaChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-3)" />
-              <XAxis dataKey="year" stroke="var(--text-faint)" fontSize={10} tickLine={false} label={{ value: 'Año', position: 'insideBottom', offset: -2, fontSize: 10, fill: 'var(--text-faint)' }} />
-              <YAxis stroke="var(--text-faint)" fontSize={10} tickLine={false} tickFormatter={v => v >= 1000 ? `${(v/1000).toFixed(0)}K` : v} />
+              <XAxis dataKey="year" stroke="var(--text-muted)" fontSize={11} tickLine={false} label={{ value: 'Año', position: 'insideBottom', offset: -2, fontSize: 10, fill: 'var(--text-faint)' }} />
+              <YAxis stroke="var(--text-muted)" fontSize={11} tickLine={false} tickFormatter={v => v >= 1000 ? `${(v/1000).toFixed(0)}K` : v} />
               <Tooltip contentStyle={TOOLTIP_STYLE} formatter={v => [fmtEUR(v), '']} />
-              <Legend wrapperStyle={{ fontSize: 11, color: 'var(--text-muted)' }} />
+              <Legend content={legendContent} />
               <Area type="monotone" dataKey="conservative" name="Conservador" stroke="var(--negative)" fill="rgba(248,113,113,0.08)" strokeWidth={1.5} dot={false} />
               <Area type="monotone" dataKey="base"         name="Base"        stroke="var(--positive)" fill="rgba(52,211,153,0.12)" strokeWidth={2}   dot={false} />
               <Area type="monotone" dataKey="optimistic"   name="Optimista"   stroke="var(--accent)" fill="rgba(129,140,248,0.08)" strokeWidth={1.5} dot={false} />
@@ -307,8 +308,8 @@ export default function ProyeccionPage({ isPremium }) {
             <ResponsiveContainer width="100%" height={220}>
               <LineChart data={yocData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-3)" />
-                <XAxis dataKey="year" stroke="var(--text-faint)" fontSize={10} tickLine={false} />
-                <YAxis stroke="var(--text-faint)" fontSize={10} tickLine={false} tickFormatter={v => `${v.toFixed(0)}%`} />
+                <XAxis dataKey="year" stroke="var(--text-muted)" fontSize={11} tickLine={false} />
+                <YAxis stroke="var(--text-muted)" fontSize={11} tickLine={false} tickFormatter={v => `${v.toFixed(0)}%`} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} formatter={v => [fmtPct(v), 'YoC']} />
                 <Line type="monotone" dataKey="yoc" stroke="var(--positive)" strokeWidth={2} dot={false} />
               </LineChart>
@@ -345,8 +346,8 @@ export default function ProyeccionPage({ isPremium }) {
                   <ResponsiveContainer width="100%" height={200}>
                     <BarChart data={drip.map(d => ({ name: d.ticker, extra: d.extraY10 }))}>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-3)" />
-                      <XAxis dataKey="name" stroke="var(--text-faint)" fontSize={10} />
-                      <YAxis stroke="var(--text-faint)" fontSize={10} tickFormatter={v => `${v}€`} />
+                      <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={11} />
+                      <YAxis stroke="var(--text-muted)" fontSize={11} tickFormatter={v => `${v}€`} />
                       <Tooltip contentStyle={TOOLTIP_STYLE} formatter={v => [fmtEUR(v), 'Extra DRIP Y10']} />
                       <Bar dataKey="extra" fill="var(--accent)" radius={[4,4,0,0]} />
                     </BarChart>

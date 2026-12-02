@@ -54,8 +54,8 @@ const fmtMoney = v => { if (v == null || isNaN(v)) return '—'; const a = Math.
 const fmtPct = (v, d = 1) => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(d) + '%'
 const fmtNum = (v, d = 2) => v == null ? '—' : v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d })
 
-const axis = { tick: { fontSize: 10, fill: 'var(--text-faint)' }, axisLine: { stroke: 'var(--surface-3)' }, tickLine: false }
-const grid = <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-2)" vertical={false} />
+const axis = { tick: { fontSize: 11, fill: 'var(--text-muted)', fontWeight: 500 }, axisLine: { stroke: 'var(--border)' }, tickLine: false, tickMargin: 6, minTickGap: 10 }
+const grid = <CartesianGrid strokeDasharray="2 5" stroke="var(--border)" vertical={false} />
 
 function tipBox(title, rows, note) {
   return (
@@ -85,6 +85,23 @@ function Section({ title, subtitle, children, height, empty }) {
 
 // Gráfico sin datos → no se muestra nada (antes un placeholder "Datos no disponibles").
 function Placeholder() { return null }
+
+// Leyenda con chips legibles (recharts <Legend content=…>): swatch de color real + texto 12 px.
+function legendChips({ payload }) {
+  if (!payload?.length) return null
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', justifyContent: 'center', paddingTop: 8 }}>
+      {payload.map((e, i) => (
+        <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
+          {e.type === 'line'
+            ? <i style={{ width: 16, height: 0, borderTop: `3px solid ${e.color}`, borderRadius: 2 }} />
+            : <i style={{ width: 10, height: 10, borderRadius: 3, background: e.color }} />}
+          {e.value}
+        </span>
+      ))}
+    </div>
+  )
+}
 
 function Chart({ children, h = 200 }) {
   return <div className="fin-chart" style={{ ['--h']: `${h}px` }}><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div>
@@ -311,7 +328,7 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
     <div style={{ display: 'grid', gap: 22 }}>
       <style>{`
         .fin-chart { height: var(--h, 200px); }
-        @media (max-width: 768px) { .fin-chart { height: 160px !important; } }
+        @media (max-width: 768px) { .fin-chart { height: 230px !important; } }
         .fin-2col { display: grid; grid-template-columns: 1fr; gap: 16px; }
         @media (min-width: 820px) { .fin-2col { grid-template-columns: 1fr 1fr; } }
         .fin-3m { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; }
@@ -324,16 +341,16 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
             <AreaChart data={mView} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
               {grid}
               <XAxis dataKey="year" {...axis} />
-              <YAxis {...axis} width={38} domain={[0, 100]} tickFormatter={v => v + '%'} />
+              <YAxis {...axis} width={44} domain={[0, 100]} tickFormatter={v => v + '%'} />
               <Tooltip content={({ active, payload }) => active && payload?.length ? tipBox(payload[0].payload.year, [
                 { l: 'Margen bruto', v: pctN(payload[0].payload.bruto), c: C.blue },
                 { l: 'Margen operativo', v: pctN(payload[0].payload.operativo), c: C.green },
                 { l: 'Margen neto', v: pctN(payload[0].payload.neto), c: C.indigo },
               ]) : null} />
-              <Legend wrapperStyle={{ fontSize: 10 }} />
-              <Area dataKey="bruto" name="Bruto" stroke={C.blue} fill={C.blue} fillOpacity={0.1} strokeWidth={2} dot={{ r: 2 }} connectNulls />
-              <Area dataKey="operativo" name="Operativo" stroke={C.green} fill={C.green} fillOpacity={0.1} strokeWidth={2} dot={{ r: 2 }} connectNulls />
-              <Area dataKey="neto" name="Neto" stroke={C.indigo} fill={C.indigo} fillOpacity={0.1} strokeWidth={2} dot={{ r: 2 }} connectNulls />
+              <Legend content={legendChips} />
+              <Area dataKey="bruto" name="Bruto" stroke={C.blue} fill={C.blue} fillOpacity={0.1} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 0 }} connectNulls />
+              <Area dataKey="operativo" name="Operativo" stroke={C.green} fill={C.green} fillOpacity={0.1} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 0 }} connectNulls />
+              <Area dataKey="neto" name="Neto" stroke={C.indigo} fill={C.indigo} fillOpacity={0.1} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 0 }} connectNulls />
             </AreaChart>
           </Chart>
           {marginTrend && <p style={{ fontSize: 12, color: marginTrend.color, marginTop: 8 }}>{marginTrend.text}</p>}
@@ -351,10 +368,10 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
                   <ComposedChart data={insurer.solvencyHistory.map(h => ({ x: h.period, v: h.value }))} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                     {grid}
                     <XAxis dataKey="x" {...axis} />
-                    <YAxis {...axis} width={42} tickFormatter={v => v + '%'} />
+                    <YAxis {...axis} width={44} tickFormatter={v => v + '%'} />
                     <Tooltip content={({ active, payload }) => active && payload?.length ? tipBox(payload[0].payload.x, [{ l: 'Solvencia', v: payload[0].payload.v.toFixed(0) + '%', c: C.green }]) : null} cursor={{ fill: 'var(--surface-2)' }} />
                     <ReferenceLine y={100} stroke="var(--negative)" strokeDasharray="4 4" strokeOpacity={0.6} />
-                    <Line dataKey="v" name="Solvencia" stroke={C.green} strokeWidth={2} dot={{ r: 2.5 }} />
+                    <Line dataKey="v" name="Solvencia" stroke={C.green} strokeWidth={2.5} dot={{ r: 3.5, strokeWidth: 0 }} />
                   </ComposedChart>
                 </Chart>
               )}
@@ -366,9 +383,9 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
                   <ComposedChart data={insurer.lossHistory.map(h => ({ x: h.period, v: h.value }))} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                     {grid}
                     <XAxis dataKey="x" {...axis} />
-                    <YAxis {...axis} width={34} tickFormatter={v => v + '%'} />
+                    <YAxis {...axis} width={40} tickFormatter={v => v + '%'} />
                     <Tooltip content={({ active, payload }) => active && payload?.length ? tipBox(payload[0].payload.x, [{ l: 'Loss ratio', v: payload[0].payload.v.toFixed(1) + '%', c: C.orange }]) : null} cursor={{ fill: 'var(--surface-2)' }} />
-                    <Line dataKey="v" name="Loss ratio" stroke={C.orange} strokeWidth={2} dot={{ r: 2.5 }} />
+                    <Line dataKey="v" name="Loss ratio" stroke={C.orange} strokeWidth={2.5} dot={{ r: 3.5, strokeWidth: 0 }} />
                   </ComposedChart>
                 </Chart>
               )}
@@ -393,15 +410,15 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
                 <ComposedChart data={debtView} margin={{ top: 6, right: 6, left: 0, bottom: 0 }} barGap={2}>
                   {grid}
                   <XAxis dataKey="year" {...axis} />
-                  <YAxis {...axis} width={42} tickFormatter={v => fmtU(v, mUnit)} />
+                  <YAxis {...axis} width={56} tickFormatter={v => fmtU(v, mUnit)} />
                   <Tooltip content={({ active, payload }) => active && payload?.length ? tipBox(payload[0].payload.year, [
                     { l: 'Deuda total', v: fmtU(payload[0].payload.deuda, mUnit), c: C.red },
                     { l: 'Caja', v: fmtU(payload[0].payload.caja, mUnit), c: C.green },
                     { l: 'Deuda neta', v: fmtU(payload[0].payload.neta, mUnit), c: payload[0].payload.neta < 0 ? C.green : C.orange },
                   ]) : null} cursor={{ fill: 'var(--surface-2)' }} />
-                  <Bar dataKey="deuda" name="Deuda" fill={C.red} radius={[2, 2, 0, 0]} />
-                  <Bar dataKey="caja" name="Caja" fill={C.green} radius={[2, 2, 0, 0]} />
-                  <Line dataKey="neta" name="Deuda neta" stroke={C.orange} strokeWidth={2} dot={{ r: 2.5 }} />
+                  <Bar dataKey="deuda" name="Deuda" fill={C.red} radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="caja" name="Caja" fill={C.green} radius={[5, 5, 0, 0]} />
+                  <Line dataKey="neta" name="Deuda neta" stroke={C.orange} strokeWidth={2.5} dot={{ r: 3.5, strokeWidth: 0 }} />
                 </ComposedChart>
               </Chart>
             )}
@@ -413,12 +430,12 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
                 <BarChart data={intcovView} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                   {grid}
                   <XAxis dataKey="year" {...axis} />
-                  <YAxis {...axis} width={34} tickFormatter={v => v + '×'} />
+                  <YAxis {...axis} width={40} tickFormatter={v => v + '×'} />
                   <Tooltip content={({ active, payload }) => active && payload?.length ? tipBox(payload[0].payload.year, [
                     { l: 'Cobertura', v: payload[0].payload.cov.toFixed(1) + '×', c: covColor(payload[0].payload.cov) },
                   ]) : null} cursor={{ fill: 'var(--surface-2)' }} />
                   <ReferenceLine y={3} stroke="var(--negative)" strokeDasharray="4 4" strokeOpacity={0.6} />
-                  <Bar dataKey="cov" name="Cobertura" radius={[2, 2, 0, 0]}>
+                  <Bar dataKey="cov" name="Cobertura" radius={[5, 5, 0, 0]}>
                     {intcovView.map((r, i) => <Cell key={i} fill={covColor(r.cov)} />)}
                   </Bar>
                 </BarChart>
@@ -441,16 +458,16 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
             <AreaChart data={profitView} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
               {grid}
               <XAxis dataKey="year" {...axis} />
-              <YAxis {...axis} width={38} tickFormatter={v => v + '%'} />
+              <YAxis {...axis} width={44} tickFormatter={v => v + '%'} />
               <Tooltip content={({ active, payload }) => active && payload?.length ? tipBox(payload[0].payload.year, [
                 { l: 'ROIC', v: pctN(payload[0].payload.roic), c: C.green },
                 { l: 'ROE', v: pctN(payload[0].payload.roe), c: C.blue },
                 { l: 'ROA', v: pctN(payload[0].payload.roa), c: C.indigo },
               ]) : null} />
-              <Legend wrapperStyle={{ fontSize: 10 }} />
-              <Area dataKey="roic" name="ROIC" stroke={C.green} fill={C.green} fillOpacity={0.08} strokeWidth={2} dot={{ r: 2.5 }} connectNulls />
-              <Area dataKey="roe" name="ROE" stroke={C.blue} fill={C.blue} fillOpacity={0.08} strokeWidth={2} dot={{ r: 2 }} connectNulls />
-              <Area dataKey="roa" name="ROA" stroke={C.indigo} fill={C.indigo} fillOpacity={0.08} strokeWidth={2} dot={{ r: 2 }} connectNulls />
+              <Legend content={legendChips} />
+              <Area dataKey="roic" name="ROIC" stroke={C.green} fill={C.green} fillOpacity={0.08} strokeWidth={2.5} dot={{ r: 3.5, strokeWidth: 0 }} connectNulls />
+              <Area dataKey="roe" name="ROE" stroke={C.blue} fill={C.blue} fillOpacity={0.08} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 0 }} connectNulls />
+              <Area dataKey="roa" name="ROA" stroke={C.indigo} fill={C.indigo} fillOpacity={0.08} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 0 }} connectNulls />
             </AreaChart>
           </Chart>
           {roicNote && <p style={{ fontSize: 12, color: 'var(--positive)', marginTop: 8 }}>{roicNote}</p>}
@@ -464,7 +481,7 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
             <ComposedChart data={capitalView} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
               {grid}
               <XAxis dataKey="year" {...axis} />
-              <YAxis {...axis} width={42} tickFormatter={v => fmtU(v, capUnit)} />
+              <YAxis {...axis} width={56} tickFormatter={v => fmtU(v, capUnit)} />
               <Tooltip content={({ active, payload }) => { if (!active || !payload?.length) return null; const p = payload[0].payload; const pc = x => p.fcf > 0 ? ` (${(x / p.fcf * 100).toFixed(0)}%)` : ''; return tipBox(p.year, [
                 { l: 'FCF total', v: fmtU(p.fcf, capUnit), c: C.yellow },
                 { l: 'Dividendos', v: fmtU(p.dividends, capUnit) + pc(p.dividends), c: C.green },
@@ -472,11 +489,11 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
                 ...(p.acquisitions > 0 ? [{ l: 'Adquisiciones', v: fmtU(p.acquisitions, capUnit) + pc(p.acquisitions), c: C.orange }] : []),
                 { l: 'Resto (caja/deuda)', v: fmtU(p.resto, capUnit), c: p.resto < 0 ? C.neg : '#94a3b8' },
               ], p.resto < 0 ? 'Distribución superior al FCF — la diferencia se financió con deuda o caja acumulada.' : null) }} cursor={{ fill: 'var(--surface-2)' }} />
-              <Legend wrapperStyle={{ fontSize: 10 }} />
+              <Legend content={legendChips} />
               <Bar dataKey="dividends" name="Dividendos" stackId="c" fill={C.green} />
               <Bar dataKey="buybacks" name="Recompras" stackId="c" fill={C.blue} />
               <Bar dataKey="acquisitions" name="Adquisiciones" stackId="c" fill={C.orange} />
-              <Bar dataKey="restoPos" name="Resto" stackId="c" fill="#94a3b8" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="restoPos" name="Resto" stackId="c" fill="#94a3b8" radius={[5, 5, 0, 0]} />
               <Bar dataKey="restoNeg" name="Déficit" stackId="c" fill={C.neg} stroke={C.neg} strokeDasharray="3 2" />
               <Line dataKey="fcf" name="FCF" stroke={C.yellow} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 2.5, fill: C.yellow }} />
             </ComposedChart>
@@ -502,7 +519,7 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
             <BarChart data={shareView} margin={{ top: 6, right: 6, left: 0, bottom: 0 }} barGap={1}>
               {grid}
               <XAxis dataKey="year" {...axis} />
-              <YAxis {...axis} width={38} tickFormatter={v => fmtNum(v, 0)} />
+              <YAxis {...axis} width={44} tickFormatter={v => fmtNum(v, 0)} />
               <Tooltip content={({ active, payload }) => { if (!active || !payload?.length) return null; const p = payload[0].payload; return tipBox(p.year, [
                 { l: 'EPS', v: fmtNum(p.eps), c: C.blue },
                 { l: 'FCF/acción', v: fmtNum(p.fcfps), c: C.green },
@@ -510,11 +527,11 @@ export default function FinanzasDeepDive({ income, cashflow, balance, divHistory
                 { l: 'Valor contable/acción', v: fmtNum(p.bvps), c: C.orange },
                 { l: 'Payout FCF', v: p.fcfps && p.dps != null ? (p.dps / p.fcfps * 100).toFixed(1) + '%' : '—' },
               ]) }} cursor={{ fill: 'var(--surface-2)' }} />
-              <Legend wrapperStyle={{ fontSize: 10 }} />
-              <Bar dataKey="eps" name={`EPS (${currency})`} fill={C.blue} radius={[2, 2, 0, 0]} />
-              <Bar dataKey="fcfps" name="FCF/acción" fill={C.green} radius={[2, 2, 0, 0]} />
-              <Bar dataKey="dps" name="DPS" fill={C.indigo} radius={[2, 2, 0, 0]} />
-              <Bar dataKey="bvps" name="V. contable/acción" fill={C.orange} radius={[2, 2, 0, 0]} />
+              <Legend content={legendChips} />
+              <Bar dataKey="eps" name={`EPS (${currency})`} fill={C.blue} radius={[5, 5, 0, 0]} />
+              <Bar dataKey="fcfps" name="FCF/acción" fill={C.green} radius={[5, 5, 0, 0]} />
+              <Bar dataKey="dps" name="DPS" fill={C.indigo} radius={[5, 5, 0, 0]} />
+              <Bar dataKey="bvps" name="V. contable/acción" fill={C.orange} radius={[5, 5, 0, 0]} />
             </BarChart>
           </Chart>
           {shareNote && <p style={{ fontSize: 12, color: shareNote.color, marginTop: 8 }}>{shareNote.text}</p>}

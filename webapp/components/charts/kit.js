@@ -174,3 +174,21 @@ export function ChartGrid({ children, cols = 3 }) {
     </div>
   )
 }
+
+// Para los gráficos de recharts que aún usan <Legend>: chips con color real y texto de 12 px.
+//   <Legend content={legendContent} />
+export function legendContent({ payload }) {
+  if (!payload?.length) return null
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', justifyContent: 'center', paddingTop: 8 }}>
+      {payload.map((e, i) => (
+        <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
+          {e.type === 'line'
+            ? <i style={{ width: 16, height: 0, borderTop: `3px solid ${e.color}`, borderRadius: 2 }} />
+            : <i style={{ width: 10, height: 10, borderRadius: 3, background: e.color }} />}
+          {e.value}
+        </span>
+      ))}
+    </div>
+  )
+}

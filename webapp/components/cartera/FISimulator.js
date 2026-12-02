@@ -1,6 +1,7 @@
 'use client'
 import { useState, useEffect, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
+import { legendContent } from '@/components/charts/kit'
 import { createClient } from '@/lib/supabase/client'
 import { enrichPositions, calcSummary } from '@/lib/portfolio'
 import { calcFI } from '@/lib/portfolio-calc'
@@ -122,10 +123,10 @@ export default function FISimulator({ isPremium }) {
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-3)" />
-                <XAxis dataKey="year" stroke="var(--text-faint)" fontSize={10} label={{ value: 'Año', position: 'insideBottom', offset: -2, fontSize: 10, fill: 'var(--text-faint)' }} />
-                <YAxis stroke="var(--text-faint)" fontSize={10} tickFormatter={v => v >= 1000 ? `${(v/1000).toFixed(0)}K€` : v + '€'} />
+                <XAxis dataKey="year" stroke="var(--text-muted)" fontSize={11} label={{ value: 'Año', position: 'insideBottom', offset: -2, fontSize: 10, fill: 'var(--text-faint)' }} />
+                <YAxis stroke="var(--text-muted)" fontSize={11} tickFormatter={v => v >= 1000 ? `${(v/1000).toFixed(0)}K€` : v + '€'} />
                 <Tooltip contentStyle={TT_STYLE} formatter={v => [fmtEUR(v), '']} />
-                <Legend wrapperStyle={{ fontSize: 10 }} />
+                <Legend content={legendContent} />
                 <ReferenceLine y={fi.targetAnnual} stroke="var(--warning)" strokeDasharray="5 5" label={{ value: 'Objetivo', fontSize: 10, fill: 'var(--warning)', position: 'right' }} />
                 <Line type="monotone" dataKey="conservative" name="Conservador" stroke="var(--negative)" strokeWidth={1.5} dot={false} />
                 <Line type="monotone" dataKey="base"         name="Base"        stroke="var(--positive)" strokeWidth={2}   dot={false} />

@@ -222,8 +222,8 @@ export default function CalendarioPage({ isPremium }) {
         <ResponsiveContainer width="100%" height={200}>
           <ComposedChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-3)" />
-            <XAxis dataKey="name" stroke="var(--text-faint)" fontSize={10} tickLine={false} />
-            <YAxis stroke="var(--text-faint)" fontSize={10} tickLine={false} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}K` : v} />
+            <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={11} tickLine={false} />
+            <YAxis stroke="var(--text-muted)" fontSize={11} tickLine={false} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}K` : v} />
             <Tooltip content={<MonthTooltip />} cursor={{ fill: 'var(--surface-2)' }} />
             <ReferenceLine y={Math.round(totals.avgMonthly)} stroke="var(--accent)" strokeDasharray="4 4" strokeWidth={1}
               label={{ value: 'media', position: 'right', fill: 'var(--accent)', fontSize: 9 }} />

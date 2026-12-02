@@ -2,6 +2,7 @@
 import { useState, useMemo, useRef, useEffect, Fragment } from 'react'
 import Link from 'next/link'
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
+import { legendContent } from '@/components/charts/kit'
 import { project10y, paybackYear, getWHT, RADAR_METRICS } from '@/lib/screener'
 import { getCountry, streakBadge, debtEbitdaIsArtifact } from '@/lib/helpers'
 // import InfografiaButton from '@/components/InfografiaButton' // oculto temporalmente
@@ -483,11 +484,11 @@ export default function ComparadorClient({ initialCompanies = [], options = [], 
               </div>
               <ResponsiveContainer width="100%" height={230}>
                 <LineChart data={combinedData}>
-                  <XAxis dataKey="year" stroke="var(--text-faint)" fontSize={10} />
-                  <YAxis stroke="var(--text-faint)" fontSize={10} tickFormatter={v => v >= 1000 ? (v / 1000).toFixed(0) + 'k' : v} />
+                  <XAxis dataKey="year" stroke="var(--text-muted)" fontSize={11} />
+                  <YAxis stroke="var(--text-muted)" fontSize={11} tickFormatter={v => v >= 1000 ? (v / 1000).toFixed(0) + 'k' : v} />
                   <Tooltip contentStyle={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 11 }} formatter={(v, n) => [fmtEUR0(v), n]} labelFormatter={l => `Año ${l}`} />
                   <ReferenceLine y={investAmt} stroke="rgba(251,191,36,0.5)" strokeDasharray="4 3" />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Legend content={legendContent} />
                   {companies.map((co, i) => <Line key={co.ticker} type="monotone" dataKey={co.ticker} name={co.name} stroke={CC[i]} strokeWidth={2} dot={false} />)}
                 </LineChart>
               </ResponsiveContainer>
