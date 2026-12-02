@@ -43,13 +43,14 @@ jobs:
       EXPO_PUBLIC_API_URL: https://www.everdiv.com
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
-      # versionCode creciente en cada ejecución (empieza muy por encima del 100 de las compilaciones antiguas)
-      EXPO_VERSION_CODE: ${{ 1000 + github.run_number }}
       EXPO_VERSION_NAME: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 30
+      - name: versionCode creciente (muy por encima del 100 de las compilaciones antiguas)
+        working-directory: .
+        run: echo "EXPO_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
