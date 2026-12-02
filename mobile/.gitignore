@@ -7,3 +7,4 @@ ios/
 *.keystore
 *.apk
 *.aab
+dist-apk/

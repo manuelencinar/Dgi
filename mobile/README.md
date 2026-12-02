@@ -34,6 +34,11 @@ adb install -r app-release.apk
 `mobile/.env` (EXPO_PUBLIC_API_URL / SUPABASE_URL / SUPABASE_ANON_KEY) no se versiona.
 El `release` se firma con la clave debug de Expo (solo pruebas); para Play hay que firmar con el keystore de subida.
 
+## Login con Google
+`signInWithGoogle` (src/hooks/auth.tsx): Supabase OAuth (PKCE) abre el navegador del sistema y vuelve por `everdiv://auth-callback`.
+**Requisito en Supabase** (Authentication → URL Configuration → Redirect URLs): añadir `everdiv://**`. Sin eso Supabase
+redirige a la web y la app no recibe la sesión. El proveedor Google ya está habilitado (lo usa la web).
+
 ## Pendiente (siguientes fases)
 Alta/edición de posiciones y watchlist desde la app, calendario de dividendos, notificaciones push (FCM),
 biometría, modo claro, firma de release con el keystore de subida y publicación en Play (paquete `com.everdiv.app`).

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
+import * as WebBrowser from 'expo-web-browser'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import {
   useFonts, Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold, Figtree_700Bold, Figtree_800ExtraBold,
@@ -10,6 +11,7 @@ import { AuthProvider, useAuth } from '@/hooks/auth'
 import { colors } from '@/lib/theme'
 
 SplashScreen.preventAutoHideAsync().catch(() => {})
+WebBrowser.maybeCompleteAuthSession()
 
 function Root() {
   const { ready } = useAuth()

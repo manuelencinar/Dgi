@@ -9,7 +9,8 @@ import { colors, font, radius, space } from '@/lib/theme'
 
 export default function LoginScreen() {
   const insets = useSafeAreaInsets()
-  const { signIn } = useAuth()
+  const { signIn, signInWithGoogle } = useAuth()
+  const [gBusy, setGBusy] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -20,6 +21,14 @@ export default function LoginScreen() {
     setBusy(true); setError(null)
     const err = await signIn(email, password)
     setBusy(false)
+    if (err) setError(err)
+    else router.back()
+  }
+
+  const google = async () => {
+    setGBusy(true); setError(null)
+    const err = await signInWithGoogle()
+    setGBusy(false)
     if (err) setError(err)
     else router.back()
   }
@@ -40,6 +49,17 @@ export default function LoginScreen() {
           <Txt v="body" style={{ color: colors.muted }}>Accede a tu cartera, tu watchlist y tus alertas.</Txt>
         </View>
         <View style={{ gap: space.md, marginTop: space.md }}>
+          <Pressable
+            onPress={google}
+            disabled={gBusy}
+            style={({ pressed }) => ({ minHeight: 52, borderRadius: radius.md, backgroundColor: '#ffffff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: gBusy ? 0.6 : pressed ? 0.85 : 1 })}
+          >
+            <Ionicons name="logo-google" size={20} color="#1f2937" />
+            <Txt v="body" style={{ color: '#1f2937', fontFamily: font.bold, fontSize: 15.5 }}>{gBusy ? 'Abriendo Google…' : 'Continuar con Google'}</Txt>
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 }}>
+            <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} /><Txt v="small">o con tu correo</Txt><View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
+          </View>
           <TextInput value={email} onChangeText={setEmail} placeholder="Correo electrónico" placeholderTextColor={colors.faint} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="emailAddress" style={input} />
           <TextInput value={password} onChangeText={setPassword} placeholder="Contraseña" placeholderTextColor={colors.faint} secureTextEntry autoCapitalize="none" autoComplete="password" textContentType="password" onSubmitEditing={submit} style={input} />
           {error ? <Txt v="small" style={{ color: colors.negative }}>{error}</Txt> : null}
