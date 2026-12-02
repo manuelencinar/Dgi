@@ -17,6 +17,8 @@ test('fmtTick — solo número escalado, sin sufijo (cabe en el eje)', () => {
   assert.equal(fmtTick(2e10, u), '20')
   assert.equal(fmtTick(5e9, u), '5')
   assert.equal(fmtTick(2.5e9, u), '2,5')
+  assert.equal(fmtTick(1.05e10, u), '10,5')   // no redondear 10,5 a 11
+  assert.equal(fmtTick(1.4e10, u), '14')
   assert.equal(fmtTick(null, u), '')
 })
 

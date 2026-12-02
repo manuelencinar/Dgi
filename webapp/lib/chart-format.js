@@ -19,7 +19,9 @@ export function fmtTick(v, unit) {
   const x = v / (unit?.div || 1)
   if (x === 0) return '0'
   const a = Math.abs(x)
-  return NF(a >= 100 ? 0 : a >= 10 ? 0 : 1).format(x)
+  // Enteros sin decimales; si no, 1 decimal hasta 100 (10,5 no puede salir como "11").
+  if (Number.isInteger(x) || a >= 100) return NF(0).format(x)
+  return NF(1).format(x)
 }
 
 // Importe legible y no ambiguo (valor en unidades): 4,7e10 → "47,1 mil M", 1,3e8 → "130 M".
