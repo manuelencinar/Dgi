@@ -21,6 +21,11 @@ on:
         default: 'prices'
         type: choice
         options: [prices, fundamentals, funds, all]
+      since:
+        description: 'Solo job prices: recuperar precios y FX desde esta fecha (YYYY-MM-DD) hasta hoy, tras una parada'
+        required: false
+        default: ''
+        type: string
 
 # ── JOB 1: Precios diarios y tipos de cambio ────────────────────────────────
 jobs:
@@ -39,7 +44,7 @@ jobs:
           cache-dependency-path: scripts/requirements.txt
       - run: pip install -r scripts/requirements.txt
       - name: Actualizar precios
-        run: python scripts/update_prices.py --days 2
+        run: python scripts/update_prices.py --days 2 ${{ github.event.inputs.since != '' && format('--since {0}', github.event.inputs.since) || '' }}
         env:
           SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

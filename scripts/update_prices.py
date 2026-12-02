@@ -117,7 +117,8 @@ def _parse_batch(raw, batch) -> dict:
     return out
 
 
-def _download_round(tickers: list[str], period: str, batch_size: int, threads: int, pause: float) -> dict:
+def _download_round(tickers: list[str], period: str, batch_size: int, threads: int, pause: float,
+                    start: str | None = None, end: str | None = None) -> dict:
     """Una pasada de descarga en lotes. Yahoo limita las peticiones: lotes pequeños + pocos hilos."""
     got = {}
     total_batches = (len(tickers) - 1) // batch_size + 1
@@ -128,14 +129,16 @@ def _download_round(tickers: list[str], period: str, batch_size: int, threads: i
             log.info(f"  Lote {n}/{total_batches} ({len(batch)} tickers) · acumulado {len(got)}")
         try:
             if len(batch) == 1:
-                hist = yf.Ticker(batch[0]).history(period=period)
+                hist = (yf.Ticker(batch[0]).history(start=start, end=end) if start
+                        else yf.Ticker(batch[0]).history(period=period))
                 if hist is not None and not hist.empty:
                     d = {str(dt.date()): round(float(px), 4) for dt, px in hist["Close"].items() if px == px and px > 0}
                     if d:
                         got[batch[0]] = d
             else:
-                raw = yf.download(batch, period=period, group_by="ticker", auto_adjust=True,
-                                  progress=False, threads=threads)
+                rng = {"start": start, "end": end} if start else {"period": period}
+                raw = yf.download(batch, group_by="ticker", auto_adjust=True,
+                                  progress=False, threads=threads, **rng)
                 got.update(_parse_batch(raw, batch))
         except Exception as e:
             log.warning(f"  Error en lote {n}: {e}")
@@ -144,7 +147,7 @@ def _download_round(tickers: list[str], period: str, batch_size: int, threads: i
     return got
 
 
-def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
+def download_prices_bulk(tickers: list[str], days: int = 2, since: str | None = None) -> dict:
     """
     Descarga precios de cierre de todos los tickers.
     Devuelve dict: {ticker: {date_str: price}}
@@ -158,6 +161,11 @@ def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
 
     log.info(f"Descargando precios de {len(tickers)} tickers en bulk...")
     period = f"{max(days + 2, 5)}d"  # Buffer extra para fines de semana
+    # Recuperación tras una parada: rango [since, mañana) en vez de los últimos N días.
+    start = since
+    end = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d") if since else None
+    if since:
+        log.info(f"Modo recuperación: desde {since} hasta hoy")
     tickers = list(dict.fromkeys(tickers))
 
     all_data = {}
@@ -171,7 +179,7 @@ def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
             if r > 1:
                 log.info(f"Pasada {r}: reintentando {len(missing)} tickers sin datos (lotes de {bs})")
                 time.sleep(10)
-            all_data.update(_download_round(missing, period, bs, th, pause))
+            all_data.update(_download_round(missing, period, bs, th, pause, start, end))
             log.info(f"  Pasada {r}: {len(all_data)}/{len(tickers)} tickers con precio")
         log.info(f"✓ Precios obtenidos para {len(all_data)}/{len(tickers)} tickers")
         return all_data
@@ -180,7 +188,7 @@ def download_prices_bulk(tickers: list[str], days: int = 2) -> dict:
         return all_data
 
 
-def download_fx_rates(days: int = 2) -> dict:
+def download_fx_rates(days: int = 2, since: str | None = None) -> dict:
     """
     Descarga tipos de cambio vs EUR.
     Devuelve dict: {currency: {date_str: rate}}
@@ -188,7 +196,7 @@ def download_fx_rates(days: int = 2) -> dict:
     fx_tickers = get_fx_tickers()
     log.info(f"Descargando {len(fx_tickers)} tipos de cambio...")
 
-    raw_data = download_prices_bulk(fx_tickers, days=days)
+    raw_data = download_prices_bulk(fx_tickers, days=days, since=since)
 
     # Mapear de "USDEUR=X" a "USD"
     result = {}
@@ -399,6 +407,8 @@ def main():
                         help="Días hacia atrás a descargar (default 2)")
     parser.add_argument("--history", action="store_true",
                         help="Carga histórica completa — descarga 3 años de precios")
+    parser.add_argument("--since",   type=str, default=None,
+                        help="Recupera precios y FX desde esta fecha (YYYY-MM-DD) hasta hoy (tras una parada)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Sin subir a Supabase")
     parser.add_argument("--setup",   action="store_true",
@@ -423,7 +433,7 @@ def main():
 
     # ── Tipos de cambio ────────────────────────────────────────────────────
     if not args.prices_only:
-        fx_data = download_fx_rates(days=args.days)
+        fx_data = download_fx_rates(days=args.days, since=args.since)
         if fx_data:
             fx_ok, fx_fail = upsert_exchange_rates(fx_data, dry_run=args.dry_run)
             log.info(f"Tipos de cambio: {fx_ok} registros insertados")
@@ -454,7 +464,7 @@ def main():
         # Excluir tickers de divisas si están mezclados
         tickers = [t for t in tickers if "=X" not in t]
 
-        price_data = download_prices_bulk(tickers, days=args.days)
+        price_data = download_prices_bulk(tickers, days=args.days, since=args.since)
 
         if price_data:
             prices_ok, prices_fail = upsert_daily_prices(
