@@ -2,7 +2,8 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import Link from 'next/link'
 import { getCountry, streakBadge, dividendTierInfo, debtEbitdaIsArtifact } from '@/lib/helpers'
-import { project10y, paybackYear, getWHT, rentaScore, netYieldOf, buyZoneReason, goldenRules } from '@/lib/screener'
+import { project10y, paybackYear, getWHT, rentaScore, netYieldOf, buyZoneReason } from '@/lib/screener'
+import { applyFilters, sortCompanies } from '@/lib/screener-query'
 import WatchlistEyeButton from '@/components/watchlist/WatchlistEyeButton'
 import PriceAlertButton from '@/components/watchlist/PriceAlertButton'
 
@@ -242,82 +243,10 @@ export default function ScreenerClient({ companies = [], isPremium = false, sect
   // límite del plan gratuito es el nº de empresas (50), no los filtros.
   const lock = false
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return companies.filter(co => {
-      if (q && !co.n.toLowerCase().includes(q) && !co.t.toLowerCase().includes(q)) return false
-      if (filters.score > 0 && (co.sc == null || co.sc < filters.score)) return false
-      if (filters.golden && !goldenRules(co).pass) return false
-      if (filters.zona !== 'all' && co.cont !== filters.zona) return false
-      if (filters.cur !== 'all' && co.cur !== filters.cur) return false
-      if (filters.sector !== 'all' && co.s !== filters.sector) return false
-      // Si hay cualquier filtro de dividendo activo, excluir las empresas que no
-      // reparten dividendo (aparecen en el screener, pero no en búsquedas por dividendo).
-      const divFilterActive = filters.yield > 0 || filters.streak > 0 || filters.cagr > 0 || filters.rule1010 || filters.payout < 999 || filters.safety > 0
-      if (divFilterActive && co.pays === false) return false
-      if (filters.yield > 0 && (co.y == null || co.y < filters.yield)) return false
-      if (filters.streak > 0 && (co.streak == null || co.streak < filters.streak)) return false
-      if (filters.cagr > 0 && (co.cagr == null || co.cagr < filters.cagr)) return false
-      if (filters.rule1010 && !co.r1010) return false
-      if (filters.payout < 999 && (co.payout == null || co.payout >= filters.payout)) return false
-      if (filters.safety > 0 && (co.safety == null || co.safety < filters.safety)) return false
-      if (filters.roic > 0 && (co.roic == null || co.roic < filters.roic)) return false
-      if (filters.opm > 0 && (co.opm == null || co.opm < filters.opm)) return false
-      if (filters.rev === 'pos' && (co.rev == null || co.rev <= 0)) return false
-      if (filters.rev === '5' && (co.rev == null || co.rev < 5)) return false
-      if (filters.rev === '10' && (co.rev == null || co.rev < 10)) return false
-      if (filters.moat !== 'all' && co.moat !== filters.moat) return false
-      if (filters.debt < 99 && (co.debt == null || co.debt >= filters.debt)) return false
-      if (filters.icov > 0 && (co.icov == null || co.icov < filters.icov)) return false
-      if (filters.mos > -999 && (co.mos == null || co.mos < filters.mos)) return false
-      if (filters.pe < 999 && (co.pe == null || co.pe <= 0 || co.pe >= filters.pe)) return false
-      if (filters.ev < 999 && (co.ev == null || co.ev >= filters.ev)) return false
-      if (filters.cap !== 'all') {
-        const m = co.mcap
-        if (m == null) return false
-        if (filters.cap === 'small' && !(m < 2000)) return false
-        if (filters.cap === 'mid'   && !(m >= 2000 && m < 10000)) return false
-        if (filters.cap === 'large' && !(m >= 10000 && m < 100000)) return false
-        if (filters.cap === 'blue'  && !(m >= 100000)) return false
-      }
-      // Empresas mejorando (bonificaciones por tendencia positiva)
-      if (filters.improving) {
-        const sel = filters.improvingType
-        if (sel === 'roic')   { if (!(co.bRoic > 0)) return false }
-        else if (sel === 'margin') { if (!(co.bMargin > 0)) return false }
-        else if (sel === 'debt')   { if (!(co.bDebt > 0)) return false }
-        else if (sel === 'fcf')    { if (!(co.bFcf > 0)) return false }
-        else { if (!(co.bonus > 0)) return false }
-      }
-      return true
-    })
-  }, [companies, filters, search, isPremium])
+  // Filtros y orden: lógica COMPARTIDA con la app nativa (lib/screener-query.js).
+  const filtered = useMemo(() => applyFilters(companies, filters, search), [companies, filters, search, isPremium])
 
-  const sorted = useMemo(() => {
-    const arr = [...filtered]
-    if (sortKey === 'profit') {
-      const val = co => { const p = projectCompany(co, destWHT, whtOverrides); return p ? p.cum10 : -Infinity }
-      arr.sort((a, b) => val(b) - val(a))
-    } else if (sortKey === 'cheap') {
-      // Las valoraciones no fiables (cap de cordura, MoS>80%) se hunden al fondo.
-      const val = co => co.mosUnreliable ? -Infinity : (co.mos ?? -Infinity)
-      arr.sort((a, b) => val(b) - val(a))
-    } else if (sortKey === 'dividend') {
-      arr.sort((a, b) => (b.dq ?? -Infinity) - (a.dq ?? -Infinity))
-    } else if (sortKey === 'renta') {
-      const val = co => rentaScore(co, destWHT, whtOverrides) ?? -Infinity
-      arr.sort((a, b) => val(b) - val(a))
-    } else if (sortKey === 'netyield') {
-      const val = co => netYieldOf(co, destWHT, whtOverrides) ?? -Infinity
-      arr.sort((a, b) => val(b) - val(a))
-    } else if (sortKey === 'payback') {
-      const val = co => { const p = projectCompany(co, destWHT, whtOverrides); return p && p.payback ? p.payback : Infinity }
-      arr.sort((a, b) => val(a) - val(b))   // menos años de recuperación primero
-    } else {
-      arr.sort((a, b) => (b.sc ?? -Infinity) - (a.sc ?? -Infinity))
-    }
-    return arr
-  }, [filtered, sortKey, destWHT])
+  const sorted = useMemo(() => sortCompanies(filtered, sortKey, destWHT, whtOverrides), [filtered, sortKey, destWHT, whtOverrides])
 
   const pageRows = sorted.slice(0, visible)
 
