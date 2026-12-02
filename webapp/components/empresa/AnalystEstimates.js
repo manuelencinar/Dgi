@@ -1,12 +1,10 @@
 'use client'
 import { useState, useEffect, useMemo } from 'react'
-import {
-  ResponsiveContainer, ComposedChart, Bar, Line, Cell,
-  XAxis, YAxis, Tooltip, CartesianGrid,
-} from 'recharts'
+import { ComposedChart, Bar, Line, Cell, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
+import { ChartFrame, TipBox, useAxes } from '@/components/charts/kit'
+import { moneyUnit, fmtTick, fmtMoney, xTickInterval } from '@/lib/chart-format'
 
 const CARD = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 20 }
-const C = { rev: '#60a5fa', revEst: 'var(--accent)', eps: 'var(--positive)' }
 
 // Ingresos en la divisa de reporte (valores absolutos). En millones (M) / miles (K),
 // como en el resto de la app (evita el "billion" americano, ambiguo en español).
@@ -28,38 +26,21 @@ function fmtGrowth(v) {
 }
 const growthCol = v => v == null ? 'var(--text-faint)' : v >= 0 ? 'var(--positive)' : 'var(--negative)'
 
-// Unidad coherente para el eje de ingresos (millones / miles, como en el resto de la app).
-function revUnit(values) {
-  const max = Math.max(0, ...values.filter(v => v != null).map(Math.abs))
-  if (max >= 1e6) return { div: 1e6, suffix: ' M' }
-  if (max >= 1e3) return { div: 1e3, suffix: ' K' }
-  return { div: 1, suffix: '' }
-}
-
-function ChartTooltip({ active, payload, currency }) {
+function ChartTooltip({ active, payload, currency, c }) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
-  return (
-    <div style={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, padding: '8px 11px', fontSize: 11.5, lineHeight: 1.7, boxShadow: '0 4px 16px rgba(0,0,0,0.18)' }}>
-      <p style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 3 }}>
-        {d.year} <span style={{ color: d.actual ? 'var(--text-faintest)' : 'var(--accent)', fontWeight: 600 }}>· {d.actual ? 'real' : 'estimación'}</span>
-      </p>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
-        <span style={{ color: C.rev }}>Ingresos</span><span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{fmtRevenue(d.revenue, currency)}</span>
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
-        <span style={{ color: 'var(--text-muted)' }}>Crecimiento</span><span style={{ color: growthCol(d.revenueGrowth), fontWeight: 600 }}>{fmtGrowth(d.revenueGrowth)}</span>
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
-        <span style={{ color: C.eps }}>BPA</span><span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{fmtEps(d.eps)}{currency ? ` ${currency}` : ''}</span>
-      </div>
-    </div>
-  )
+  return <TipBox title={`${d.year} · ${d.actual ? 'real' : 'estimación'}`} rows={[
+    { label: 'Ingresos', value: fmtMoney(d.revenue, currency), color: d.actual ? c.blue : c.accent },
+    { label: 'Crecimiento', value: fmtGrowth(d.revenueGrowth), valueColor: growthCol(d.revenueGrowth) },
+    { label: 'BPA', value: `${fmtEps(d.eps)}${currency ? ` ${currency}` : ''}`, color: c.positive },
+  ]} />
 }
 
 const RECENT_REAL = 4   // ejercicios reales recientes visibles en la tabla; los anteriores se pliegan
 
 export default function AnalystEstimates({ ticker }) {
+  const ax = useAxes()
+  const { c, mobile } = ax
   const [status, setStatus] = useState('loading')   // loading | ok | none
   const [data, setData] = useState(null)
   const [showOlder, setShowOlder] = useState(false)
@@ -87,8 +68,8 @@ export default function AnalystEstimates({ ticker }) {
 
   // Serie para el gráfico: barras de ingresos + línea de BPA (real sólida / est. discontinua).
   const { chartData, unit } = useMemo(() => {
-    if (!rows?.length) return { chartData: [], unit: { div: 1, suffix: '' } }
-    const u = revUnit(rows.map(r => r.revenue))
+    if (!rows?.length) return { chartData: [], unit: { div: 1, pill: '', word: '' } }
+    const u = moneyUnit(rows.map(r => r.revenue))
     // Índice del último año real para "puentear" la línea de BPA real→estimada.
     let lastReal = -1
     rows.forEach((r, i) => { if (r.actual) lastReal = i })
@@ -122,8 +103,6 @@ export default function AnalystEstimates({ ticker }) {
 
   return (
     <div style={CARD}>
-      <style>{`.ae-chart{height:230px}@media(max-width:768px){.ae-chart{height:190px}}`}</style>
-
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
         <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
           Estimaciones de analistas
@@ -137,32 +116,33 @@ export default function AnalystEstimates({ ticker }) {
       </p>
 
       {/* Gráfico combinado: barras de ingresos + línea de BPA */}
-      <div className="ae-chart">
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barGap={2}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-2)" vertical={false} />
-            <XAxis dataKey="year" tick={{ fontSize: 10, fill: 'var(--text-faint)' }} axisLine={{ stroke: 'var(--surface-3)' }} tickLine={false} />
-            <YAxis yAxisId="rev" tick={{ fontSize: 10, fill: 'var(--text-faint)' }} axisLine={false} tickLine={false} width={44}
-              tickFormatter={v => v.toLocaleString('es-ES', { maximumFractionDigits: 0 }) + unit.suffix} />
-            <YAxis yAxisId="eps" orientation="right" tick={{ fontSize: 10, fill: 'var(--text-faint)' }} axisLine={false} tickLine={false} width={36} />
-            <Tooltip content={<ChartTooltip currency={currency} />} cursor={{ fill: 'var(--surface-2)' }} />
-            <Bar yAxisId="rev" dataKey="revScaled" name="Ingresos" radius={[2, 2, 0, 0]} maxBarSize={46}>
+      <div style={{ marginBottom: 14 }}>
+        <ChartFrame
+          title="Ingresos y BPA" unit={unit.pill}
+          subtitle={`Barras: ingresos${unit.word ? ` en ${unit.word}` : ''} · línea: beneficio por acción`}
+          legend={[
+            { label: 'Ingresos (real)', color: c.blue },
+            { label: 'Ingresos (est.)', color: c.accent },
+            { label: 'BPA (real)', color: c.positive, kind: 'line' },
+            { label: 'BPA (est.)', color: c.positive, kind: 'line', dashed: true },
+          ]}
+          height={{ mobile: 250, desktop: 280 }}
+        >
+          <ComposedChart data={chartData} margin={{ ...ax.margin, right: mobile ? 2 : 10 }} barCategoryGap="22%">
+            <CartesianGrid {...ax.grid} />
+            <XAxis dataKey="year" {...ax.x} interval={xTickInterval(chartData.length, mobile)} />
+            <YAxis yAxisId="rev" {...ax.y} tickFormatter={v => fmtTick(v * unit.div, unit)} />
+            <YAxis yAxisId="eps" orientation="right" {...ax.y} width={mobile ? 32 : 38} allowDecimals />
+            <Tooltip content={<ChartTooltip currency={currency} c={c} />} cursor={ax.cursor} wrapperStyle={ax.tooltipWrap} allowEscapeViewBox={{ x: false, y: true }} />
+            <Bar yAxisId="rev" dataKey="revScaled" name="Ingresos" radius={ax.bar.radius} maxBarSize={ax.bar.maxBarSize + 10}>
               {chartData.map((d, i) => (
-                <Cell key={i} fill={d.actual ? C.rev : C.revEst} fillOpacity={d.actual ? 1 : 0.45} />
+                <Cell key={i} fill={d.actual ? c.blue : c.accent} fillOpacity={d.actual ? 1 : 0.5} />
               ))}
             </Bar>
-            <Line yAxisId="eps" dataKey="epsReal" name="BPA" stroke={C.eps} strokeWidth={2} dot={{ r: 2.5, fill: C.eps }} connectNulls={false} isAnimationActive={false} />
-            <Line yAxisId="eps" dataKey="epsEst" name="BPA est." stroke={C.eps} strokeWidth={2} strokeDasharray="4 3" dot={{ r: 2.5, fill: C.eps, strokeWidth: 0 }} connectNulls isAnimationActive={false} />
+            <Line yAxisId="eps" dataKey="epsReal" name="BPA" stroke={c.positive} strokeWidth={2.5} dot={{ r: 3.5, fill: c.positive, strokeWidth: 0 }} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false} />
+            <Line yAxisId="eps" dataKey="epsEst" name="BPA est." stroke={c.positive} strokeWidth={2.5} strokeDasharray="5 4" dot={{ r: 3.5, fill: c.positive, strokeWidth: 0 }} activeDot={{ r: 5 }} connectNulls isAnimationActive={false} />
           </ComposedChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Leyenda manual (controla exactamente real vs estimación) */}
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', margin: '10px 0 16px' }}>
-        <Legend sw={<span style={{ width: 11, height: 11, borderRadius: 3, background: C.rev }} />} label="Ingresos (real)" color="var(--text-muted)" />
-        <Legend sw={<span style={{ width: 11, height: 11, borderRadius: 3, background: C.revEst, opacity: 0.55 }} />} label="Ingresos (est.)" color="var(--accent)" />
-        <Legend sw={<span style={{ width: 14, height: 0, borderTop: `2px solid ${C.eps}` }} />} label="BPA (real)" color="var(--text-muted)" />
-        <Legend sw={<span style={{ width: 14, height: 0, borderTop: `2px dashed ${C.eps}` }} />} label="BPA (est.)" color="var(--text-muted)" />
+        </ChartFrame>
       </div>
 
       {/* Tabla años en filas (responsive, sin scroll horizontal forzado) */}
@@ -203,13 +183,5 @@ export default function AnalystEstimates({ ticker }) {
         Las proyecciones de analistas son consensos orientativos, no una garantía de resultados.
       </p>
     </div>
-  )
-}
-
-function Legend({ sw, label, color }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 10.5, color }}>
-      {sw} {label}
-    </span>
   )
 }

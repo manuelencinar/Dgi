@@ -1853,16 +1853,14 @@ export default function CompanyDetailPage(props) {
                 ))}
               </div>
             </div>
-            <Card>
-              <StatementCharts
-                income={financials?.income_statement_annual}
-                cashflow={financials?.cashflow_annual}
-                balance={financials?.balance_sheet_annual}
-                type={type}
-                maxYears={finRange}
-                bankNpl={isBank ? (bankMetrics?.nplHistory || []) : undefined}
-              />
-            </Card>
+            <StatementCharts
+              income={financials?.income_statement_annual}
+              cashflow={financials?.cashflow_annual}
+              balance={financials?.balance_sheet_annual}
+              type={type}
+              maxYears={finRange}
+              bankNpl={isBank ? (bankMetrics?.nplHistory || []) : undefined}
+            />
             {isPremium && (
               <QuarterlyTrends
                 historyRows={quarterlyRows}

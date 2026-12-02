@@ -1,5 +1,6 @@
 'use client'
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
+import { useChartTheme } from '@/components/charts/kit'
 
 const RANGES = [
   { id: '1M', label: '1M' },
@@ -10,10 +11,7 @@ const RANGES = [
   { id: '5A', label: '5A' },
 ]
 
-const W = 800, H = 200
-const PAD = { top: 16, right: 12, bottom: 32, left: 58 }
-const IW = W - PAD.left - PAD.right
-const IH = H - PAD.top  - PAD.bottom
+const H = 240   // alto de los placeholders (cargando / sin datos)
 
 function fmtPrice(v) {
   if (v == null) return '—'
@@ -65,10 +63,9 @@ function buildTotalReturn(timestamps, closes, divHistory) {
   return tr
 }
 
-function buildArea(linePath, closes, xOf, yOf) {
+function buildArea(linePath, closes, xOf, baseY, left) {
   const lastX = xOf(closes.length - 1).toFixed(1)
-  const baseY = (PAD.top + IH).toFixed(1)
-  return `${linePath} L ${lastX},${baseY} L ${PAD.left.toFixed(1)},${baseY} Z`
+  return `${linePath} L ${lastX},${baseY.toFixed(1)} L ${left.toFixed(1)},${baseY.toFixed(1)} Z`
 }
 
 // Divisa nativa de cada benchmark conocido (para convertirlo a la del fondo)
@@ -112,8 +109,21 @@ function alignBenchmark(fundTs, fundCloses, benchTs, benchCloses) {
 }
 
 function Chart({ data, range, showTR, avgCost }) {
+  const c = useChartTheme()
   const [hover, setHover] = useState(null)
-  const svgRef = useRef(null)
+  const boxRef = useRef(null)
+  // Ancho REAL del contenedor (px): el SVG se dibuja a tamaño real, sin escalar un viewBox
+  // fijo (antes 800×200 → en móvil la letra salía a ~3 px y la altura a ~76 px).
+  const [w, setW] = useState(320)
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const on = () => setW(Math.max(240, Math.round(el.getBoundingClientRect().width)))
+    on()
+    const ro = new ResizeObserver(on)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const { timestamps: ts, closes, adjCloses, benchCloses, benchName } = data || {}
   if (!closes?.length) return (
@@ -122,8 +132,15 @@ function Chart({ data, range, showTR, avgCost }) {
     </div>
   )
 
-  // Normalise adjCloses to start at the same price as closes
-  // This makes both lines share the same starting point so the divergence = cumulative dividends
+  const small = w < 520
+  const Hc = small ? 250 : 290
+  const PAD = { top: 14, right: 14, bottom: 28, left: small ? 46 : 52 }
+  const IW = w - PAD.left - PAD.right
+  const IH = Hc - PAD.top - PAD.bottom
+  const fs = small ? 11 : 11.5
+
+  // Normaliza adjCloses para empezar en el mismo precio que closes
+  // (así ambas líneas comparten origen y la divergencia = dividendos acumulados)
   const firstClose = closes[0]
   const firstAdj   = adjCloses?.[0] ?? firstClose
   const trSeries   = (adjCloses && showTR)
@@ -133,182 +150,151 @@ function Chart({ data, range, showTR, avgCost }) {
   // Benchmark ya viene rebaseado al primer precio del fondo (misma escala)
   const benchSeries = benchCloses?.length ? benchCloses : null
 
-  // Y scale across all series so they share the same axis
+  // Escala Y común a todas las series, con un 6 % de aire para que no pegue al borde
   const allValues = [...closes, ...(trSeries || []), ...(benchSeries || [])]
-  const min  = Math.min(...allValues)
-  const max  = Math.max(...allValues)
+  const rawMin = Math.min(...allValues), rawMax = Math.max(...allValues)
+  const pad6 = (rawMax - rawMin || 1) * 0.06
+  const min = rawMin - pad6, max = rawMax + pad6
   const span = max - min || 1
 
-  const xOf = i => PAD.left + (i / (closes.length - 1)) * IW
-  const yOf = v => PAD.top  + IH - ((v - min) / span) * IH
+  const xOf = i => PAD.left + (i / Math.max(1, closes.length - 1)) * IW
+  const yOf = v => PAD.top + IH - ((v - min) / span) * IH
+  const baseY = PAD.top + IH
 
   const priceUp    = closes[closes.length - 1] >= closes[0]
-  const priceColor = priceUp ? 'var(--positive)' : 'var(--negative)'
+  const priceColor = priceUp ? c.positive : c.negative
 
   const priceLine = buildLine(closes, xOf, yOf)
-  const priceArea = buildArea(priceLine, closes, xOf, yOf)
+  const priceArea = buildArea(priceLine, closes, xOf, baseY, PAD.left)
 
   const trLine = trSeries ? buildLine(trSeries, xOf, yOf) : null
-  const trArea = trSeries ? buildArea(trLine, trSeries, xOf, yOf) : null
+  const trArea = trSeries ? buildArea(trLine, trSeries, xOf, baseY, PAD.left) : null
 
   const benchLine = benchSeries ? buildLine(benchSeries, xOf, yOf) : null
   const benchGain = benchSeries ? ((benchSeries[benchSeries.length - 1] / benchSeries[0]) - 1) * 100 : null
 
   // Línea horizontal del precio medio de compra del usuario (solo si está en rango visible)
-  const showAvgCost = avgCost != null && avgCost >= min && avgCost <= max
+  const showAvgCost = avgCost != null && avgCost >= rawMin && avgCost <= rawMax
   const avgCostY    = showAvgCost ? yOf(avgCost) : null
 
-  const labelCount = 5
+  const labelCount = small ? 3 : 5
   const xLabels = Array.from({ length: labelCount }, (_, i) => {
     const idx = Math.round(i / (labelCount - 1) * (ts.length - 1))
-    return { x: xOf(idx), label: fmtDate(ts[idx], range) }
+    return { x: xOf(idx), label: fmtDate(ts[idx], range), anchor: i === 0 ? 'start' : i === labelCount - 1 ? 'end' : 'middle' }
   })
 
-  const yLabels = [0, 0.33, 0.67, 1].map(t => ({
-    y:     yOf(min + t * span),
-    label: fmtPrice(min + t * span),
+  const yLabels = [0, 1 / 3, 2 / 3, 1].map(t => ({
+    y:     yOf(rawMin + t * (rawMax - rawMin)),
+    label: fmtPrice(rawMin + t * (rawMax - rawMin)),
   }))
 
-  function handleMouseMove(e) {
-    const rect = svgRef.current?.getBoundingClientRect()
+  // Puntero unificado (ratón y táctil): arrastrar el dedo sobre el gráfico mueve la guía.
+  function moveTo(e) {
+    const rect = boxRef.current?.getBoundingClientRect()
     if (!rect) return
-    const relX = ((e.clientX - rect.left) / rect.width) * W - PAD.left
-    if (relX < 0 || relX > IW) { setHover(null); return }
+    const relX = e.clientX - rect.left - PAD.left
     const idx = Math.min(closes.length - 1, Math.max(0, Math.round(relX / IW * (closes.length - 1))))
     setHover({
-      idx,
-      x:       xOf(idx),
-      yPrice:  yOf(closes[idx]),
-      yTR:     trSeries ? yOf(trSeries[idx]) : null,
-      price:   closes[idx],
-      trPrice: trSeries?.[idx] ?? null,
-      ts:      ts[idx],
+      idx, x: xOf(idx),
+      yPrice: yOf(closes[idx]), yTR: trSeries ? yOf(trSeries[idx]) : null,
+      price: closes[idx], trPrice: trSeries?.[idx] ?? null, ts: ts[idx],
     })
   }
 
-  // % gain from start
+  // % de variación desde el inicio
   const priceGain = ((closes[closes.length - 1] / firstClose) - 1) * 100
   const trGain    = trSeries ? ((trSeries[trSeries.length - 1] / firstClose) - 1) * 100 : null
+  const pct = v => `${v >= 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')}%`
+
+  const chip = (color, label, dashed) => (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>
+      <i style={{ width: 16, height: 0, borderTop: `3px ${dashed ? 'dashed' : 'solid'} ${color}`, borderRadius: 2 }} />{label}
+    </span>
+  )
 
   return (
-    <div style={{ position: 'relative' }}>
-      {/* Legend */}
-      <div style={{ display: 'flex', gap: 16, marginBottom: 6, fontSize: 11, flexWrap: 'wrap', alignItems: 'center' }}>
-        {trSeries ? (
-          <>
-            <span style={{ color: priceColor, fontWeight: 600 }}>
-              — Precio  {priceGain >= 0 ? '+' : ''}{priceGain.toFixed(1)}%
-            </span>
-            <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
-              — Con dividendos  {trGain != null ? `${trGain >= 0 ? '+' : ''}${trGain.toFixed(1)}%` : ''}
-            </span>
-          </>
-        ) : (
-          <span style={{ color: priceColor, fontWeight: 600 }}>
-            {priceGain >= 0 ? '+' : ''}{priceGain.toFixed(1)}%
-          </span>
-        )}
-        <span style={{ color: 'var(--text-faint)' }}>Mín {fmtPrice(min)} · Máx {fmtPrice(max)}</span>
-        {benchSeries && (
-          <span style={{ color: 'var(--warning)', fontWeight: 600 }}>— {benchName || 'Benchmark'} {benchGain != null ? `${benchGain >= 0 ? '+' : ''}${benchGain.toFixed(1)}%` : ''}</span>
-        )}
-        {showAvgCost && (
-          <span style={{ color: '#a78bfa', fontWeight: 600 }}>— Precio medio {fmtPrice(avgCost)}</span>
-        )}
+    <div>
+      {/* Resumen: variación del periodo bien visible + leyenda con chips */}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 22, fontWeight: 800, color: priceColor, fontVariantNumeric: 'tabular-nums' }}>{pct(priceGain)}</span>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>en el periodo · mín {fmtPrice(rawMin)} · máx {fmtPrice(rawMax)}</span>
+      </div>
+      <div style={{ display: 'flex', gap: '6px 14px', marginBottom: 8, flexWrap: 'wrap' }}>
+        {chip(priceColor, 'Precio')}
+        {trSeries && chip(c.accent, `Con dividendos${trGain != null ? ` ${pct(trGain)}` : ''}`, true)}
+        {benchSeries && chip(c.warning, `${benchName || 'Benchmark'}${benchGain != null ? ` ${pct(benchGain)}` : ''}`, true)}
+        {showAvgCost && chip(c.purple, `Tu precio medio ${fmtPrice(avgCost)}`, true)}
       </div>
 
-      {/* Hover tooltip */}
-      {hover && (
-        <div style={{
-          position: 'absolute', top: 28,
-          left: hover.x / W * 100 + '%',
-          transform: hover.idx > closes.length * 0.65 ? 'translateX(-110%)' : 'translateX(8px)',
-          background: 'var(--bg-elev)', border: '1px solid var(--border-strong)',
-          borderRadius: 8, padding: '6px 10px', pointerEvents: 'none', zIndex: 10, whiteSpace: 'nowrap',
-        }}>
-          <p style={{ fontSize: 10, color: 'var(--text-faint)', marginBottom: 4 }}>{fmtDate(hover.ts, range)}</p>
-          <p style={{ fontSize: 13, fontWeight: 800, color: priceColor, fontVariantNumeric: 'tabular-nums' }}>
-            {fmtPrice(hover.price)}
-          </p>
-          {hover.trPrice != null && (
-            <p style={{ fontSize: 11, color: 'var(--accent)', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
-              Total return {fmtPrice(hover.trPrice)}
-            </p>
-          )}
-        </div>
-      )}
-
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${W} ${H}`}
-        style={{ width: '100%', display: 'block', cursor: 'crosshair' }}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHover(null)}
-      >
-        <defs>
-          <linearGradient id="grad-price" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%"   stopColor={priceColor} stopOpacity="0.18" />
-            <stop offset="100%" stopColor={priceColor} stopOpacity="0" />
-          </linearGradient>
-          <linearGradient id="grad-tr" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%"   stopColor="var(--accent)" stopOpacity="0.15" />
-            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-
-        {/* Grid lines + Y labels */}
-        {yLabels.map((l, i) => (
-          <g key={i}>
-            <line x1={PAD.left} x2={W - PAD.right} y1={l.y} y2={l.y} stroke="var(--surface-3)" strokeWidth="1" />
-            <text x={PAD.left - 6} y={l.y + 4} textAnchor="end" fontSize="9" fill="var(--text-faintest)" fontFamily="inherit">{l.label}</text>
-          </g>
-        ))}
-
-        {/* Total return fill + line (behind price) */}
-        {trSeries && trArea && (
-          <path d={trArea} fill="url(#grad-tr)" />
-        )}
-        {trSeries && trLine && (
-          <path d={trLine} stroke="var(--accent)" strokeWidth="1.5" fill="none" strokeLinejoin="round" strokeDasharray="4 2" />
-        )}
-
-        {/* Benchmark line (rebaseada al precio inicial del fondo) */}
-        {benchLine && (
-          <path d={benchLine} stroke="var(--warning)" strokeWidth="1.5" fill="none" strokeLinejoin="round" strokeDasharray="5 3" opacity="0.85" />
-        )}
-
-        {/* Price fill + line */}
-        <path d={priceArea} fill="url(#grad-price)" />
-        <path d={priceLine} stroke={priceColor} strokeWidth="1.5" fill="none" strokeLinejoin="round" />
-
-        {/* Avg cost horizontal line */}
-        {avgCostY != null && (
-          <g>
-            <line x1={PAD.left} x2={W - PAD.right} y1={avgCostY} y2={avgCostY}
-              stroke="#a78bfa" strokeWidth="1" strokeDasharray="5 3" />
-            <text x={W - PAD.right + 2} y={avgCostY + 3} textAnchor="end" fontSize="8" fill="#a78bfa" fontFamily="inherit">
-              {fmtPrice(avgCost)}
-            </text>
-          </g>
-        )}
-
-        {/* Hover crosshair + dots */}
+      <div ref={boxRef} style={{ position: 'relative', touchAction: 'pan-y', userSelect: 'none' }}
+        onPointerDown={moveTo} onPointerMove={moveTo}
+        onPointerLeave={e => { if (e.pointerType === 'mouse') setHover(null) }}
+        onPointerCancel={() => setHover(null)}>
+        {/* Tooltip */}
         {hover && (
-          <>
-            <line x1={hover.x} x2={hover.x} y1={PAD.top} y2={PAD.top + IH}
-              stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="4 3" />
-            <circle cx={hover.x} cy={hover.yPrice} r="4" fill={priceColor} stroke="var(--bg)" strokeWidth="2" />
-            {hover.yTR != null && (
-              <circle cx={hover.x} cy={hover.yTR} r="4" fill="var(--accent)" stroke="var(--bg)" strokeWidth="2" />
+          <div style={{
+            position: 'absolute', top: 2, zIndex: 10, pointerEvents: 'none', whiteSpace: 'nowrap',
+            left: hover.x, transform: hover.x > w * 0.6 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)',
+            background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 10, padding: '7px 11px',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
+          }}>
+            <p style={{ fontSize: 11.5, color: 'var(--text-muted)', margin: '0 0 2px' }}>{fmtDate(hover.ts, range)}</p>
+            <p style={{ fontSize: 15, fontWeight: 800, color: priceColor, margin: 0, fontVariantNumeric: 'tabular-nums' }}>{fmtPrice(hover.price)}</p>
+            {hover.trPrice != null && (
+              <p style={{ fontSize: 12, color: c.accent, margin: '2px 0 0', fontVariantNumeric: 'tabular-nums' }}>Con dividendos {fmtPrice(hover.trPrice)}</p>
             )}
-          </>
+          </div>
         )}
 
-        {/* X labels */}
-        {xLabels.map((l, i) => (
-          <text key={i} x={l.x} y={H - 6} textAnchor="middle" fontSize="9" fill="var(--text-faintest)" fontFamily="inherit">{l.label}</text>
-        ))}
-      </svg>
+        <svg width={w} height={Hc} viewBox={`0 0 ${w} ${Hc}`} style={{ display: 'block', width: '100%', height: Hc }} role="img" aria-label="Gráfico de precio">
+          <defs>
+            <linearGradient id="grad-price" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%"   stopColor={priceColor} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={priceColor} stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="grad-tr" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%"   stopColor={c.accent} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={c.accent} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+
+          {/* Rejilla + etiquetas del eje Y */}
+          {yLabels.map((l, i) => (
+            <g key={i}>
+              <line x1={PAD.left} x2={w - PAD.right} y1={l.y} y2={l.y} stroke={c.grid} strokeWidth="1" strokeDasharray="2 5" />
+              <text x={PAD.left - 8} y={l.y + 4} textAnchor="end" fontSize={fs} fill={c.textMuted} fontFamily="inherit">{l.label}</text>
+            </g>
+          ))}
+
+          {trSeries && trArea && <path d={trArea} fill="url(#grad-tr)" />}
+          {trSeries && trLine && <path d={trLine} stroke={c.accent} strokeWidth="2" fill="none" strokeLinejoin="round" strokeLinecap="round" strokeDasharray="5 3" />}
+
+          {benchLine && <path d={benchLine} stroke={c.warning} strokeWidth="2" fill="none" strokeLinejoin="round" strokeDasharray="6 4" opacity="0.9" />}
+
+          <path d={priceArea} fill="url(#grad-price)" />
+          <path d={priceLine} stroke={priceColor} strokeWidth="2.25" fill="none" strokeLinejoin="round" strokeLinecap="round" />
+
+          {/* Último precio: punto en el extremo derecho */}
+          {!hover && <circle cx={xOf(closes.length - 1)} cy={yOf(closes[closes.length - 1])} r="4" fill={priceColor} stroke={c.bgElev} strokeWidth="2" />}
+
+          {avgCostY != null && (
+            <line x1={PAD.left} x2={w - PAD.right} y1={avgCostY} y2={avgCostY} stroke={c.purple} strokeWidth="1.5" strokeDasharray="5 4" />
+          )}
+
+          {hover && (
+            <>
+              <line x1={hover.x} x2={hover.x} y1={PAD.top} y2={baseY} stroke={c.textMuted} strokeWidth="1" strokeDasharray="3 3" opacity="0.7" />
+              <circle cx={hover.x} cy={hover.yPrice} r="5" fill={priceColor} stroke={c.bgElev} strokeWidth="2" />
+              {hover.yTR != null && <circle cx={hover.x} cy={hover.yTR} r="5" fill={c.accent} stroke={c.bgElev} strokeWidth="2" />}
+            </>
+          )}
+
+          {xLabels.map((l, i) => (
+            <text key={i} x={l.x} y={Hc - 7} textAnchor={l.anchor} fontSize={fs} fill={c.textMuted} fontFamily="inherit">{l.label}</text>
+          ))}
+        </svg>
+      </div>
+      {small && <p style={{ fontSize: 11.5, color: 'var(--text-muted)', margin: '4px 0 0', textAlign: 'center' }}>Desliza el dedo sobre el gráfico para ver el precio de cada día</p>}
     </div>
   )
 }
@@ -371,41 +357,39 @@ export default function PriceChart({ ticker, currency, avgCost, divHistory, benc
 
   return (
     <div>
-      {/* Controls row */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        {RANGES.map(r => {
-          const active = r.id === range
-          return (
-            <button key={r.id} onClick={() => handleRange(r.id)} style={{
-              fontSize: 11, fontWeight: active ? 700 : 400, padding: '4px 12px', borderRadius: 6,
-              border: '1px solid ' + (active ? 'rgba(99,102,241,0.5)' : 'var(--surface-3)'),
-              background: active ? 'rgba(99,102,241,0.2)' : 'transparent',
-              color: active ? 'var(--accent)' : 'var(--text-faint)', cursor: 'pointer', fontFamily: 'inherit',
-            }}>{r.label}</button>
-          )
-        })}
+      {/* Controles: periodo (segmentado, objetivo táctil ≥ 36 px) + retorno con dividendos */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div role="tablist" aria-label="Periodo" style={{ display: 'flex', flex: '1 1 260px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 12, padding: 3, gap: 2 }}>
+          {RANGES.map(r => {
+            const active = r.id === range
+            return (
+              <button key={r.id} role="tab" aria-selected={active} onClick={() => handleRange(r.id)} style={{
+                flex: 1, minHeight: 36, fontSize: 13, fontWeight: active ? 800 : 600, borderRadius: 9, border: 0,
+                background: active ? 'var(--accent-bg)' : 'transparent',
+                color: active ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer', fontFamily: 'inherit',
+                boxShadow: active ? 'inset 0 0 0 1px var(--accent)' : 'none',
+              }}>{r.label}</button>
+            )
+          })}
+        </div>
 
-        {/* Separator */}
-        <div style={{ width: 1, height: 16, background: 'var(--surface-3)', margin: '0 4px' }} />
-
-        {/* Total return toggle */}
         <button
           onClick={() => setShowTR(v => !v)}
           disabled={!hasTR}
+          aria-pressed={showTR}
           style={{
-            fontSize: 11, fontWeight: showTR ? 700 : 400, padding: '4px 12px', borderRadius: 6,
-            border: '1px solid ' + (showTR ? 'rgba(129,140,248,0.5)' : 'var(--surface-3)'),
-            background: showTR ? 'rgba(99,102,241,0.15)' : 'transparent',
-            color: showTR ? 'var(--accent)' : hasTR ? 'var(--text-faint)' : 'var(--text-faintest)',
-            cursor: hasTR ? 'pointer' : 'default', fontFamily: 'inherit',
-            opacity: hasTR ? 1 : 0.4,
+            minHeight: 42, fontSize: 13, fontWeight: showTR ? 800 : 600, padding: '0 14px', borderRadius: 12,
+            border: '1px solid ' + (showTR ? 'var(--accent)' : 'var(--border)'),
+            background: showTR ? 'var(--accent-bg)' : 'transparent',
+            color: showTR ? 'var(--accent)' : hasTR ? 'var(--text-muted)' : 'var(--text-faint)',
+            cursor: hasTR ? 'pointer' : 'default', fontFamily: 'inherit', opacity: hasTR ? 1 : 0.45,
           }}
           title="Muestra el retorno total incluyendo dividendos reinvertidos"
         >
           + Dividendos
         </button>
 
-        {loading && <span style={{ fontSize: 11, color: 'var(--text-faintest)', marginLeft: 4 }}>cargando…</span>}
+        {loading && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>cargando…</span>}
       </div>
 
       {/* Chart */}
