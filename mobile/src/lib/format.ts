@@ -1,8 +1,23 @@
 // Formato numérico es-ES (misma convención que la web). Nunca devuelve "NaN"/"null": un dato
-// que falta se pinta como guion largo.
-const nf = (min: number, max: number) => new Intl.NumberFormat('es-ES', { minimumFractionDigits: min, maximumFractionDigits: max })
-const NF2 = nf(2, 2), NF0 = nf(0, 0), NF1 = nf(0, 1)
+// que falta se pinta como guion largo. Formateador PROPIO (no Intl): garantiza el separador de miles
+// también en cifras de 4 dígitos ("9.420"), que Intl es-ES omite, y es idéntico en todos los móviles.
 const ok = (v: unknown): v is number => typeof v === 'number' && isFinite(v)
+
+function es(v: number, min: number, max: number): string {
+  const neg = v < 0
+  let t = Math.abs(v).toFixed(max)
+  if (max > min && t.includes('.')) {
+    t = t.replace(/0+$/, '')
+    const dec = (t.split('.')[1] ?? '').length
+    if (dec < min) t = Math.abs(v).toFixed(min)
+    else if (t.endsWith('.')) t = t.slice(0, -1)
+  }
+  const [int, dec] = t.split('.')
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  return `${neg ? '-' : ''}${grouped}${dec ? ',' + dec : ''}`
+}
+const nf = (min: number, max: number) => ({ format: (v: number) => es(v, min, max) })
+const NF2 = nf(2, 2), NF0 = nf(0, 0), NF1 = nf(0, 1)
 
 export const DASH = '—'
 
@@ -41,3 +56,8 @@ export function fmtDate(iso: string | null | undefined): string {
 }
 
 export const isNum = ok
+
+// Euros con separador de miles (para importes grandes en cartera).
+export function fmtEUR(v: number | null | undefined, digits = 0): string {
+  return ok(v) ? `${es(v, digits, digits)} €` : DASH
+}

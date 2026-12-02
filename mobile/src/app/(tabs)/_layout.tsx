@@ -22,14 +22,14 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.faint,
-        tabBarLabelStyle: { fontFamily: font.semibold, fontSize: 11 },
+        tabBarLabelStyle: { fontFamily: font.semibold, fontSize: 11, marginTop: 2 },
         tabBarStyle: {
           backgroundColor: colors.bgElev,
           borderTopColor: colors.border,
           borderTopWidth: 1,
-          height: 58 + insets.bottom,
-          paddingTop: 6,
-          paddingBottom: Math.max(insets.bottom, 8),
+          height: 62 + insets.bottom,
+          paddingTop: 8,
+          paddingBottom: insets.bottom + 6,
         },
         sceneStyle: { backgroundColor: colors.bg },
       }}

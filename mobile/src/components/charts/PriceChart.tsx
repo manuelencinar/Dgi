@@ -78,12 +78,18 @@ export function PriceChart({ timestamps, closes, range, currency, height = 240, 
 
   return (
     <View>
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, marginBottom: 6 }}>
-        <Txt v="title" style={{ fontSize: 24 }}>{fmtPrice(closes[shown], currency)}</Txt>
-        <Txt v="small" style={{ color: change >= 0 ? colors.positive : colors.negative, fontFamily: font.bold }}>
-          {change >= 0 ? '+' : ''}{change.toFixed(1).replace('.', ',')}%
+      {/* En reposo: variación del periodo. Al arrastrar el dedo: precio y fecha del punto. */}
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, marginBottom: 8, minHeight: 30 }}>
+        {idx != null ? (
+          <>
+            <Txt v="title" style={{ fontSize: 22 }}>{fmtPrice(closes[shown], currency)}</Txt>
+            <Txt v="small">{dateLabel(timestamps[shown], range)}</Txt>
+          </>
+        ) : null}
+        <Txt v="small" style={{ color: change >= 0 ? colors.positive : colors.negative, fontFamily: font.bold, fontSize: 14 }}>
+          {change >= 0 ? '▲' : '▼'} {Math.abs(change).toFixed(1).replace('.', ',')}%
         </Txt>
-        <Txt v="small">{idx != null ? dateLabel(timestamps[shown], range) : 'en el periodo'}</Txt>
+        <Txt v="small">{idx != null ? 'desde el inicio' : 'en el periodo'}</Txt>
       </View>
 
       <View onLayout={e => setW(e.nativeEvent.layout.width)} style={{ height }} {...pan.panHandlers}>

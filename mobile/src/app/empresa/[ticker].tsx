@@ -1,15 +1,15 @@
 import { useState } from 'react'
-import { Pressable, ScrollView, View } from 'react-native'
+import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { router, useLocalSearchParams } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
-import { Card, ErrorState, Pill, Segmented, Skeleton, Txt } from '@/components/ui'
-import { LogoAvatar, ScoreRing, Stat, TierPill } from '@/components/company'
+import { Card, Delta, ErrorState, Kpi, Pill, SectionHeader, Segmented, Skeleton, Txt } from '@/components/ui'
+import { LogoAvatar, ScoreRing, TierPill } from '@/components/company'
 import { PriceChart } from '@/components/charts/PriceChart'
 import { DividendBars, type DivPoint } from '@/components/charts/DividendBars'
 import { useApi } from '@/lib/api'
-import { colors, radius, scoreColor, space } from '@/lib/theme'
+import { colors, font, NUM, radius, scoreColor, space } from '@/lib/theme'
 import { fmtDate, fmtNum, fmtPct, fmtPrice } from '@/lib/format'
 
 type Company = {
@@ -33,10 +33,10 @@ const MOAT: Record<string, string> = { wide: 'Foso ancho', narrow: 'Foso estrech
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Card style={{ gap: space.md }}>
-      <Txt v="label">{title}</Txt>
-      {children}
-    </Card>
+    <View>
+      <SectionHeader title={title} />
+      <Card style={{ gap: space.md }}>{children}</Card>
+    </View>
   )
 }
 
@@ -77,8 +77,8 @@ export default function EmpresaScreen() {
         <Pressable onPress={() => { Haptics.selectionAsync(); router.back() }} hitSlop={10} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Ionicons name="chevron-back" size={26} color={colors.textStrong} />
         </Pressable>
-        <Txt v="heading" numberOfLines={1} style={{ flex: 1 }}>{c?.name ?? t}</Txt>
-        <Txt v="small" style={{ paddingRight: space.md }}>{t}</Txt>
+        <Txt v="heading" numberOfLines={1} style={{ flex: 1 }}>{t}</Txt>
+        <Txt v="small" style={{ paddingRight: space.md }}>{c?.country ?? ''}</Txt>
       </View>
 
       <ScrollView
@@ -110,12 +110,12 @@ export default function EmpresaScreen() {
         {/* Precio + gráfico */}
         <Card style={{ gap: space.md }}>
           {c ? (
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
-              <Txt v="big">{fmtPrice(c.price)}</Txt>
-              <Txt v="small">{c.currency}</Txt>
-              <Txt v="body" style={{ color: c.changePct == null ? colors.faint : up ? colors.positive : colors.negative, fontWeight: '700' }}>
-                {fmtPct(c.changePct, 2, true)}
-              </Txt>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Text style={[{ fontFamily: font.black, fontSize: 36, color: colors.textStrong, letterSpacing: -0.8 }, NUM]}>{fmtPrice(c.price)}</Text>
+              <View style={{ gap: 4 }}>
+                <Delta value={c.changePct} size="lg" />
+                <Txt v="small" style={{ fontSize: 12 }}>{c.currency}</Txt>
+              </View>
             </View>
           ) : <Skeleton h={38} w="55%" />}
           <Segmented options={RANGES} value={range} onChange={setRange} />
@@ -141,13 +141,13 @@ export default function EmpresaScreen() {
 
             {/* Datos clave */}
             <Section title="Dividendo">
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg }}>
-                <Stat label="Yield" value={fmtPct(c.yield != null ? c.yield * 100 : null, 2)} color={colors.positive} />
-                <Stat label="Dividendo / acción" value={fmtPrice(c.dps, c.currency)} />
-                <Stat label="Racha de subidas" value={c.streak ? `${c.streak} años` : '—'} />
-                <Stat label="Crecimiento 5 años" value={fmtPct(c.cagr5, 1)} />
-                <Stat label="Próximo pago" value={fmtDate(c.nextPayDate)} />
-                <Stat label="Próximos resultados" value={fmtDate(c.nextEarnings)} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                <Kpi grid label="Yield" value={fmtPct(c.yield != null ? c.yield * 100 : null, 2)} color={colors.positive} />
+                <Kpi grid label="Dividendo / acción" value={fmtPrice(c.dps, c.currency)} />
+                <Kpi grid label="Racha de subidas" value={c.streak ? `${c.streak} años` : '—'} />
+                <Kpi grid label="Crecimiento 5 años" value={fmtPct(c.cagr5, 1)} />
+                <Kpi grid label="Próximo pago" value={fmtDate(c.nextPayDate)} />
+                <Kpi grid label="Próximos resultados" value={fmtDate(c.nextEarnings)} />
               </View>
               {c.low52 != null && c.high52 != null && c.price != null ? (
                 <View style={{ gap: 6 }}>
@@ -191,9 +191,9 @@ export default function EmpresaScreen() {
                 ) : null}
                 {c.valuation ? (
                   <Section title="Valoración">
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: space.lg }}>
-                      <Stat label="Valor intrínseco" value={fmtPrice(c.valuation.intrinsic, c.currency)} />
-                      <Stat
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+                      <Kpi grid label="Valor intrínseco" value={fmtPrice(c.valuation.intrinsic, c.currency)} />
+                      <Kpi grid
                         label="Margen de seguridad"
                         value={fmtPct(c.valuation.marginOfSafety, 0, true)}
                         color={c.valuation.marginOfSafety == null ? undefined : c.valuation.marginOfSafety >= 0 ? colors.positive : colors.negative}

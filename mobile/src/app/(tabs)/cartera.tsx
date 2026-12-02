@@ -1,26 +1,59 @@
-import { View } from 'react-native'
+import { Text, View } from 'react-native'
 import { router } from 'expo-router'
-import { Card, ErrorState, Pill, Screen, Skeleton, Txt } from '@/components/ui'
+import { LinearGradient } from 'expo-linear-gradient'
+import { Card, Delta, ErrorState, Group, Row, Screen, SectionHeader, Skeleton, Txt } from '@/components/ui'
 import { LogoAvatar } from '@/components/company'
 import { LoginGate } from '@/components/gate'
 import { useAuth } from '@/hooks/auth'
 import { useApi } from '@/lib/api'
-import { colors, space } from '@/lib/theme'
-import { fmtNum, fmtPct } from '@/lib/format'
+import { colors, font, NUM, radius, space } from '@/lib/theme'
+import { fmtEUR, fmtNum, fmtPct } from '@/lib/format'
 
 type Pos = {
   ticker: string; name: string; isFund: boolean; currency: string; shares: number; avgCost: number; price: number | null
   valueEUR: number | null; gainEUR: number | null; gainPct: number | null; weightPct: number | null
-  yieldOnCost: number | null; currentYield: number | null; annualIncomeEUR: number | null
+  yieldOnCost: number | null; currentYield: number | null; annualIncomeEUR: number | null; sector: string | null
 }
 type Resp = {
   empty: boolean; positions: Pos[]
   summary: { totalValueEUR: number; totalCostEUR: number; gainEUR: number; gainPct: number | null; yieldOnCost: number | null; netAnnualIncomeEUR: number; count: number } | null
 }
 
-const eur = (v: number | null | undefined, d = 0) =>
-  v == null || !isFinite(v) ? '—' : `${new Intl.NumberFormat('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }).format(v)} €`
-const tone = (v: number | null | undefined) => (v == null ? colors.faint : v >= 0 ? colors.positive : colors.negative)
+const eur = (v: number | null | undefined, d = 0) => fmtEUR(v, d)
+const PALETTE = [colors.accent, colors.positive, colors.warning, colors.blue, colors.purple, colors.orange, '#f472b6', '#22d3ee']
+
+function Mini({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <View style={{ flex: 1, gap: 3 }}>
+      <Txt v="label" style={{ fontSize: 10.5 }}>{label}</Txt>
+      <Text style={[{ fontFamily: font.bold, fontSize: 16, color: color ?? colors.textStrong }, NUM]}>{value}</Text>
+    </View>
+  )
+}
+
+// Reparto por sector: barra apilada + leyenda con %.
+function Allocation({ positions }: { positions: Pos[] }) {
+  const by = new Map<string, number>()
+  for (const p of positions) by.set(p.sector || 'Otros', (by.get(p.sector || 'Otros') ?? 0) + (p.weightPct ?? 0))
+  const rows = [...by.entries()].map(([name, v]) => ({ name, v })).sort((a, b) => b.v - a.v)
+  const total = rows.reduce((s, r) => s + r.v, 0) || 1
+  return (
+    <Card style={{ gap: space.md }}>
+      <View style={{ flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', gap: 2 }}>
+        {rows.map((r, i) => <View key={r.name} style={{ flex: r.v / total, backgroundColor: PALETTE[i % PALETTE.length], borderRadius: 2 }} />)}
+      </View>
+      <View style={{ gap: 9 }}>
+        {rows.slice(0, 6).map((r, i) => (
+          <View key={r.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: PALETTE[i % PALETTE.length] }} />
+            <Txt v="body" style={{ flex: 1, fontSize: 14 }} numberOfLines={1}>{r.name}</Txt>
+            <Text style={[{ fontFamily: font.bold, fontSize: 14, color: colors.textStrong }, NUM]}>{fmtPct((r.v / total) * 100, 1)}</Text>
+          </View>
+        ))}
+      </View>
+    </Card>
+  )
+}
 
 export default function CarteraScreen() {
   const { me } = useAuth()
@@ -37,7 +70,7 @@ export default function CarteraScreen() {
         ) : error && !data ? (
           <ErrorState message={error} onRetry={refresh} />
         ) : loading && !data ? (
-          <View style={{ gap: space.md }}><Skeleton h={150} r={20} />{[0, 1, 2, 3].map(i => <Skeleton key={i} h={76} r={16} />)}</View>
+          <View style={{ gap: space.md }}><Skeleton h={176} r={20} /><Skeleton h={120} r={14} /><Skeleton h={300} r={14} /></View>
         ) : data?.empty ? (
           <Card style={{ alignItems: 'center', gap: space.sm, paddingVertical: space.xxl }}>
             <Txt v="heading">Aún no tienes posiciones</Txt>
@@ -45,46 +78,49 @@ export default function CarteraScreen() {
           </Card>
         ) : s ? (
           <>
-            <Card style={{ gap: space.md, backgroundColor: colors.bgElev }}>
-              <Txt v="label">Valor total</Txt>
-              <Txt v="big">{eur(s.totalValueEUR)}</Txt>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Txt v="body" style={{ color: tone(s.gainEUR), fontWeight: '700' }}>{s.gainEUR >= 0 ? '+' : ''}{eur(s.gainEUR)}</Txt>
-                <Pill label={fmtPct(s.gainPct, 1, true)} color={tone(s.gainPct)} bg={(s.gainPct ?? 0) >= 0 ? colors.positiveBg : colors.negativeBg} />
+            <LinearGradient
+              colors={['#1a2347', '#10172b', '#0d1322']}
+              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+              style={{ borderRadius: radius.xl, padding: space.lg + 2, gap: space.md, borderWidth: 1, borderColor: colors.border }}
+            >
+              <Txt v="label" style={{ color: colors.muted }}>Valor de la cartera</Txt>
+              <Text style={[{ fontFamily: font.black, fontSize: 38, color: colors.textStrong, letterSpacing: -1 }, NUM]}>{eur(s.totalValueEUR)}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Delta value={s.gainPct} size="lg" digits={1} />
+                <Text style={[{ fontFamily: font.bold, fontSize: 15, color: (s.gainEUR ?? 0) >= 0 ? colors.positive : colors.negative }, NUM]}>
+                  {(s.gainEUR ?? 0) >= 0 ? '+' : '−'}{eur(Math.abs(s.gainEUR))}
+                </Text>
+                <Txt v="small">desde tu compra</Txt>
               </View>
-              <View style={{ flexDirection: 'row', gap: space.lg, marginTop: 4 }}>
-                <View style={{ flex: 1, gap: 2 }}><Txt v="label">Renta anual neta</Txt><Txt v="heading" style={{ color: colors.positive }}>{eur(s.netAnnualIncomeEUR)}</Txt></View>
-                <View style={{ flex: 1, gap: 2 }}><Txt v="label">Yield sobre coste</Txt><Txt v="heading">{fmtPct(s.yieldOnCost, 2)}</Txt></View>
+              <View style={{ height: 1, backgroundColor: colors.hairline, marginVertical: 2 }} />
+              <View style={{ flexDirection: 'row', gap: space.md }}>
+                <Mini label="Renta neta / año" value={eur(s.netAnnualIncomeEUR)} color={colors.positive} />
+                <Mini label="Yield s/ coste" value={fmtPct(s.yieldOnCost, 2)} />
+                <Mini label="Posiciones" value={String(s.count)} />
               </View>
-            </Card>
+            </LinearGradient>
 
-            <Txt v="label" style={{ marginTop: space.sm }}>{s.count} posiciones</Txt>
-            {data!.positions.map(p => (
-              <Card
-                key={p.ticker}
-                onPress={p.isFund ? undefined : () => router.push({ pathname: '/empresa/[ticker]', params: { ticker: p.ticker } })}
-                style={{ gap: space.sm, paddingVertical: space.md }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+            <SectionHeader title="Reparto por sector" />
+            <Allocation positions={data!.positions} />
+
+            <SectionHeader title={`Posiciones · ${s.count}`} />
+            <Group>
+              {data!.positions.map(p => (
+                <Row key={p.ticker} onPress={p.isFund ? undefined : () => router.push({ pathname: '/empresa/[ticker]', params: { ticker: p.ticker } })}>
                   <LogoAvatar ticker={p.ticker} name={p.name} size={40} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Txt v="heading" numberOfLines={1}>{p.name}</Txt>
-                    <Txt v="small">{fmtNum(p.shares, p.shares % 1 ? 2 : 0)} acc. · coste {fmtNum(p.avgCost, 2)} {p.currency}</Txt>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Txt v="heading" numberOfLines={1} style={{ fontSize: 15.5 }}>{p.name}</Txt>
+                    <Txt v="small" style={{ fontSize: 12.5 }} numberOfLines={1}>
+                      {fmtNum(p.shares, p.shares % 1 ? 2 : 0)} acc. · Peso {fmtPct(p.weightPct, 1)} · Yield {fmtPct(p.currentYield, 1)}
+                    </Txt>
                   </View>
-                  <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                    <Txt v="heading">{eur(p.valueEUR)}</Txt>
-                    <Txt v="small" style={{ color: tone(p.gainPct), fontWeight: '700' }}>{fmtPct(p.gainPct, 1, true)}</Txt>
+                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                    <Text style={[{ fontFamily: font.bold, fontSize: 15.5, color: colors.textStrong }, NUM]}>{eur(p.valueEUR)}</Text>
+                    <Delta value={p.gainPct} size="sm" digits={1} />
                   </View>
-                </View>
-                <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.surface2, overflow: 'hidden' }}>
-                  <View style={{ width: `${Math.min(100, p.weightPct ?? 0)}%`, height: '100%', backgroundColor: colors.accent, borderRadius: 3 }} />
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Txt v="small">Peso {fmtPct(p.weightPct, 1)}</Txt>
-                  <Txt v="small">Yield {fmtPct(p.currentYield, 2)} · YoC {fmtPct(p.yieldOnCost, 2)}</Txt>
-                </View>
-              </Card>
-            ))}
+                </Row>
+              ))}
+            </Group>
           </>
         ) : null}
       </View>

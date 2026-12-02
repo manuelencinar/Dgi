@@ -1,11 +1,11 @@
-import { View } from 'react-native'
+import { Text, View } from 'react-native'
 import { router } from 'expo-router'
-import { Card, ErrorState, Pill, Screen, Skeleton, Txt } from '@/components/ui'
-import { LogoAvatar, ScoreRing } from '@/components/company'
+import { Card, Delta, ErrorState, Group, Pill, Row, Screen, ScoreBadge, Skeleton, Txt } from '@/components/ui'
+import { LogoAvatar } from '@/components/company'
 import { LoginGate } from '@/components/gate'
 import { useAuth } from '@/hooks/auth'
 import { useApi } from '@/lib/api'
-import { colors, space } from '@/lib/theme'
+import { colors, font, NUM, space } from '@/lib/theme'
 import { fmtPct, fmtPrice } from '@/lib/format'
 
 type Item = {
@@ -34,31 +34,26 @@ export default function WatchlistScreen() {
             <Txt v="small" style={{ textAlign: 'center' }}>Añade empresas desde su ficha en la web y aparecerán aquí.</Txt>
           </Card>
         ) : (
-          data.items.map(it => (
-            <Card
-              key={it.id}
-              onPress={() => router.push({ pathname: '/empresa/[ticker]', params: { ticker: it.ticker } })}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }}
-            >
-              <LogoAvatar ticker={it.ticker} name={it.name} size={42} />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Txt v="heading" numberOfLines={1}>{it.name}</Txt>
-                <Txt v="small">
-                  {fmtPrice(it.currentPrice, it.currency)}
-                  <Txt v="small" style={{ color: it.changePct == null ? colors.faint : it.changePct >= 0 ? colors.positive : colors.negative }}>  {fmtPct(it.changePct, 2, true)}</Txt>
-                </Txt>
-                {it.targetPrice != null ? (
-                  it.proximity?.inZone
-                    ? <Pill label={`En zona de compra · objetivo ${fmtPrice(it.targetPrice)}`} color={colors.positive} bg={colors.positiveBg} />
-                    : <Txt v="small">Objetivo {fmtPrice(it.targetPrice)}{it.proximity ? ` · a ${fmtPct(it.proximity.pct, 1)}` : ''}</Txt>
-                ) : null}
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                <ScoreRing score={it.score} size={44} />
-                <Txt v="small" style={{ fontSize: 12, color: colors.positive }}>{fmtPct(it.yld, 2)}</Txt>
-              </View>
-            </Card>
-          ))
+          <Group>
+            {data.items.map(it => (
+              <Row key={it.id} onPress={() => router.push({ pathname: '/empresa/[ticker]', params: { ticker: it.ticker } })}>
+                <LogoAvatar ticker={it.ticker} name={it.name} size={40} />
+                <View style={{ flex: 1, gap: 4 }}>
+                  <Txt v="heading" numberOfLines={1} style={{ fontSize: 15.5 }}>{it.name}</Txt>
+                  {it.targetPrice != null ? (
+                    it.proximity?.inZone
+                      ? <Pill label="● En zona de compra" color={colors.positive} bg={colors.positiveBg} />
+                      : <Txt v="small" style={{ fontSize: 12.5 }}>Objetivo {fmtPrice(it.targetPrice)}{it.proximity ? ` · a ${fmtPct(it.proximity.pct, 1)}` : ''}</Txt>
+                  ) : <Txt v="small" style={{ fontSize: 12.5 }}>Yield {fmtPct(it.yld, 2)}</Txt>}
+                </View>
+                <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                  <Text style={[{ fontFamily: font.bold, fontSize: 15.5, color: colors.textStrong }, NUM]}>{fmtPrice(it.currentPrice)}</Text>
+                  <Delta value={it.changePct} size="sm" />
+                </View>
+                <ScoreBadge score={it.score} />
+              </Row>
+            ))}
+          </Group>
         )}
       </View>
     </Screen>

@@ -1,9 +1,8 @@
-import { Linking, Pressable, View } from 'react-native'
+import { Linking, View } from 'react-native'
 import { router } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
-import * as Haptics from 'expo-haptics'
-import { Button, Card, Divider, Pill, Screen, Txt } from '@/components/ui'
+import { Button, Card, Group, Pill, Row, Screen, SectionHeader, Txt } from '@/components/ui'
 import { useAuth } from '@/hooks/auth'
 import { colors, space } from '@/lib/theme'
 
@@ -44,21 +43,16 @@ export default function MasScreen() {
           )}
         </Card>
 
-        <Card style={{ paddingVertical: space.xs }}>
-          {LINKS.map((l, i) => (
-            <View key={l.url}>
-              {i > 0 ? <Divider /> : null}
-              <Pressable
-                onPress={() => { Haptics.selectionAsync(); Linking.openURL(l.url) }}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 14, opacity: pressed ? 0.6 : 1 })}
-              >
-                <Ionicons name={l.icon} size={20} color={colors.muted} />
-                <Txt v="body" style={{ flex: 1, color: colors.textStrong }}>{l.label}</Txt>
-                <Ionicons name="chevron-forward" size={18} color={colors.faint} />
-              </Pressable>
-            </View>
+        <SectionHeader title="Información" />
+        <Group>
+          {LINKS.map(l => (
+            <Row key={l.url} onPress={() => Linking.openURL(l.url)}>
+              <Ionicons name={l.icon} size={20} color={colors.muted} />
+              <Txt v="body" style={{ flex: 1, color: colors.textStrong }}>{l.label}</Txt>
+              <Ionicons name="chevron-forward" size={18} color={colors.faint} />
+            </Row>
           ))}
-        </Card>
+        </Group>
 
         <Txt v="small" style={{ textAlign: 'center', marginTop: space.md }}>
           EverDiv {Constants.expoConfig?.version ?? ''} · La información es orientativa y no constituye asesoramiento financiero.

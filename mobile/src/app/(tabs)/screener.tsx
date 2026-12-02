@@ -4,10 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
-import { Card, ErrorState, Segmented, Skeleton, Txt } from '@/components/ui'
-import { LogoAvatar, ScoreRing, TierPill } from '@/components/company'
+import { Card, ErrorState, Group, Row as GRow, ScoreBadge, Segmented, Skeleton, Txt } from '@/components/ui'
+import { LogoAvatar, TierPill } from '@/components/company'
 import { api } from '@/lib/api'
-import { colors, font, radius, space } from '@/lib/theme'
+import { colors, font, NUM, radius, space } from '@/lib/theme'
 import { fmtPct, fmtPrice } from '@/lib/format'
 
 type Item = {
@@ -22,30 +22,24 @@ const SORTS: { id: Sort; label: string }[] = [
 ]
 const PAGE = 30
 
-function Row({ it }: { it: Item }) {
+function ItemRow({ it }: { it: Item }) {
+  const mosCol = it.mos == null ? colors.faint : it.mos >= 0 ? colors.positive : colors.negative
   return (
-    <Card
-      onPress={() => router.push({ pathname: '/empresa/[ticker]', params: { ticker: it.t } })}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }}
-    >
-      <LogoAvatar ticker={it.t} name={it.n} size={42} />
+    <GRow onPress={() => router.push({ pathname: '/empresa/[ticker]', params: { ticker: it.t } })}>
+      <LogoAvatar ticker={it.t} name={it.n} size={40} />
       <View style={{ flex: 1, gap: 3 }}>
-        <Txt v="heading" numberOfLines={1}>{it.n}</Txt>
+        <Txt v="heading" numberOfLines={1} style={{ fontSize: 15.5 }}>{it.n}</Txt>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Txt v="small">{it.t}</Txt>
+          <Txt v="small" style={{ fontSize: 12.5 }}>{it.t}</Txt>
           <TierPill tier={it.tier} />
         </View>
-        <Txt v="small" numberOfLines={1}>
-          Yield <Text style={{ color: colors.positive, fontFamily: font.bold }}>{fmtPct(it.y, 2)}</Text>
-          {it.mos != null ? `  ·  MoS ${fmtPct(it.mos, 0, true)}` : ''}
-          {it.streak ? `  ·  ${it.streak} años` : ''}
-        </Txt>
       </View>
-      <View style={{ alignItems: 'flex-end', gap: 4 }}>
-        <ScoreRing score={it.sc} size={44} />
-        <Txt v="small" style={{ fontSize: 12 }}>{fmtPrice(it.px, null)}</Txt>
+      <View style={{ alignItems: 'flex-end', gap: 3 }}>
+        <Text style={[{ fontFamily: font.bold, fontSize: 15.5, color: colors.positive }, NUM]}>{fmtPct(it.y, 2)}</Text>
+        <Text style={[{ fontFamily: font.semibold, fontSize: 12, color: mosCol }, NUM]}>{it.mos != null ? `MoS ${fmtPct(it.mos, 0, true)}` : fmtPrice(it.px, null)}</Text>
       </View>
-    </Card>
+      <ScoreBadge score={it.sc} />
+    </GRow>
   )
 }
 
@@ -94,10 +88,9 @@ export default function ScreenerScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
       <FlatList
-        data={loading ? [] : items}
-        keyExtractor={i => i.t}
-        renderItem={({ item }) => <Row it={item} />}
-        ItemSeparatorComponent={() => <View style={{ height: space.sm }} />}
+        data={loading || !items.length ? [] : [items]}
+        keyExtractor={() => 'list'}
+        renderItem={({ item }) => <Group>{item.map(it => <ItemRow key={it.t} it={it} />)}</Group>}
         contentContainerStyle={{ padding: space.lg, paddingBottom: space.xxl * 2 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -137,7 +130,7 @@ export default function ScreenerScreen() {
         }
         ListEmptyComponent={
           loading ? (
-            <View style={{ gap: space.sm }}>{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} h={82} r={16} />)}</View>
+            <Skeleton h={520} r={14} />
           ) : !error ? (
             <Card style={{ alignItems: 'center', paddingVertical: space.xl }}><Txt v="small">Sin resultados para “{q}”.</Txt></Card>
           ) : undefined
