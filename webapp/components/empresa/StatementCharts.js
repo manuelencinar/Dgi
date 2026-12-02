@@ -1,14 +1,11 @@
 'use client'
 import { useMemo } from 'react'
 import {
-  ResponsiveContainer, BarChart, ComposedChart, Bar, Line, XAxis, YAxis,
-  Tooltip, Legend, Cell, CartesianGrid,
+  BarChart, ComposedChart, Bar, Line, XAxis, YAxis,
+  Tooltip, Cell, CartesianGrid,
 } from 'recharts'
-
-const COL = {
-  income: '#60a5fa', profit: 'var(--positive)', equity: 'var(--accent)',
-  liab: 'var(--negative)', assets: 'var(--warning)', neg: '#ef4444',
-}
+import { ChartFrame, ChartGrid, TipBox, useAxes } from '@/components/charts/kit'
+import { moneyUnit, fmtTick, fmtMoney, fmtPct as fmtPctC, xTickInterval } from '@/lib/chart-format'
 
 // ── helpers de datos ────────────────────────────────────────────────────────
 
@@ -39,86 +36,40 @@ function pctChange(cur, prev) {
   return ((cur - prev) / Math.abs(prev)) * 100
 }
 
-// Unidad coherente por gráfico (no mezcla M y B)
-function chartUnit(values) {
-  const max = Math.max(0, ...values.filter(v => v != null).map(Math.abs))
-  if (max >= 1e6) return { div: 1e6, suffix: ' M', dec: 0 }
-  if (max >= 1e3) return { div: 1e3, suffix: ' K', dec: 0 }
-  return { div: 1, suffix: '', dec: 0 }
-}
-function fmtUnit(v, u) {
-  if (v == null || isNaN(v)) return '—'
-  return (v / u.div).toLocaleString('es-ES', { maximumFractionDigits: u.dec }) + u.suffix
-}
-function fmtPct(v, d = 1) { return v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(d) + '%' }
-
 // ── tooltips ────────────────────────────────────────────────────────────────
+const money = (v, cur) => fmtMoney(v, cur)
 
-function box(children) {
-  return (
-    <div style={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, padding: '8px 11px', fontSize: 11.5, lineHeight: 1.6, boxShadow: '0 4px 16px rgba(0,0,0,0.18)' }}>
-      {children}
-    </div>
-  )
-}
-const Row = ({ label, value, color }) => (
-  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14 }}>
-    <span style={{ color: color || 'var(--text-muted)' }}>{label}</span>
-    <span style={{ color: 'var(--text-strong)', fontWeight: 600 }}>{value}</span>
-  </div>
-)
-
-function ResultsTooltip({ active, payload, unit }) {
+function ResultsTooltip({ active, payload, c, cur }) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
-  return box(<>
-    <p style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 4 }}>{d.year}</p>
-    <Row label="Ingresos" value={fmtUnit(d.revenue, unit)} color={COL.income} />
-    <Row label="Beneficio neto" value={fmtUnit(d.net_income, unit)} color={d.net_income < 0 ? COL.neg : COL.profit} />
-    <Row label="Margen neto" value={d.netMargin != null ? d.netMargin.toFixed(1) + '%' : '—'} />
-    <Row label="Var. ingresos" value={fmtPct(d.revChange)} />
-  </>)
+  return <TipBox title={d.year} rows={[
+    { label: 'Ingresos', value: money(d.revenue, cur), color: c.blue },
+    { label: 'Beneficio neto', value: money(d.net_income, cur), color: d.net_income < 0 ? c.negative : c.positive },
+    { label: 'Margen neto', value: d.netMargin != null ? fmtPctC(d.netMargin) : '—' },
+    { label: 'Var. ingresos', value: fmtPctC(d.revChange, 1, true) },
+  ]} />
 }
 
-function FcfTooltip({ active, payload, unit }) {
+function FcfTooltip({ active, payload, c, cur }) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
-  return box(<>
-    <p style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 4 }}>{d.year}</p>
-    <Row label="CFO" value={fmtUnit(d.cfo, unit)} color={COL.income} />
-    <Row label="FCF" value={fmtUnit(d.fcf, unit)} color={d.fcf < 0 && !d.isUtility ? COL.neg : COL.profit} />
-    <Row label="Conversión FCF" value={d.conv != null ? d.conv.toFixed(1) + '%' : '—'} />
-    <Row label="Var. FCF" value={fmtPct(d.fcfChange)} />
-  </>)
+  return <TipBox title={d.year} rows={[
+    { label: 'CFO', value: money(d.cfo, cur), color: c.blue },
+    { label: 'FCF', value: money(d.fcf, cur), color: d.fcf < 0 && !d.isUtility ? c.negative : c.positive },
+    { label: 'Conversión FCF', value: d.conv != null ? fmtPctC(d.conv) : '—' },
+    { label: 'Var. FCF', value: fmtPctC(d.fcfChange, 1, true) },
+  ]} />
 }
 
-function BalanceTooltip({ active, payload, unit }) {
+function BalanceTooltip({ active, payload, c, cur }) {
   if (!active || !payload?.length) return null
   const d = payload[0].payload
-  return box(<>
-    <p style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 4 }}>{d.year}</p>
-    <Row label="Activo total" value={fmtUnit(d.assets, unit)} color={COL.assets} />
-    <Row label="Pasivo total" value={fmtUnit(d.liabilities, unit)} color={COL.liab} />
-    <Row label="Patrimonio neto" value={fmtUnit(d.equity, unit)} color={d.equity < 0 ? COL.neg : COL.equity} />
-    <Row label="Deuda / activo" value={d.debtRatio != null ? d.debtRatio.toFixed(1) + '%' : '—'} />
-    {d.equity < 0 && (
-      <p style={{ color: 'var(--warning)', marginTop: 5, maxWidth: 200 }}>Patrimonio neto negativo — habitual en empresas con recompras masivas de acciones.</p>
-    )}
-  </>)
-}
-
-// ── chart shell ─────────────────────────────────────────────────────────────
-
-const axisProps = { tick: { fontSize: 10, fill: 'var(--text-faint)' }, axisLine: { stroke: 'var(--surface-3)' }, tickLine: false }
-
-function ChartCard({ title, data, children }) {
-  if (!data || data.length === 0) return null   // gráfico vacío → no se muestra
-  return (
-    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 12px 6px' }}>
-      <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>{title}</p>
-      <div className="stmt-chart"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div>
-    </div>
-  )
+  return <TipBox title={d.year} rows={[
+    { label: 'Activo total', value: money(d.assets, cur), color: c.warning },
+    { label: 'Pasivo total', value: money(d.liabilities, cur), color: c.negative },
+    { label: 'Patrimonio neto', value: money(d.equity, cur), color: d.equity < 0 ? c.negative : c.accent },
+    { label: 'Deuda / activo', value: d.debtRatio != null ? fmtPctC(d.debtRatio) : '—' },
+  ]} note={d.equity < 0 ? 'Patrimonio neto negativo — habitual en empresas con recompras masivas de acciones.' : null} />
 }
 
 // ── componente principal ────────────────────────────────────────────────────
@@ -126,7 +77,9 @@ function ChartCard({ title, data, children }) {
 // Recorta a los últimos N ejercicios (los datos vienen ordenados ascendente por año).
 function lastN(arr, n) { return (!n || n === 'max' || arr.length <= n) ? arr : arr.slice(-n) }
 
-export default function StatementCharts({ income, cashflow, balance, type, bankNpl, maxYears = 'max' }) {
+export default function StatementCharts({ income, cashflow, balance, type, bankNpl, maxYears = 'max', currency = '' }) {
+  const ax = useAxes()
+  const { c, mobile } = ax
   const isBank = Array.isArray(bankNpl)
   const nplData = isBank ? bankNpl.map(h => ({ period: h.period, npl: h.value })) : []
   const isUtility = type === 'utilities'
@@ -174,89 +127,113 @@ export default function StatementCharts({ income, cashflow, balance, type, bankN
   // Recorte según el selector de rango (4 / 8 / Máx) compartido de la pestaña Finanzas.
   const rData = lastN(results, maxYears), fData = lastN(fcf, maxYears), bData = lastN(bal, maxYears)
 
-  const rUnit = chartUnit([...rData.map(d => d.revenue), ...rData.map(d => d.net_income)])
-  const fUnit = chartUnit([...fData.map(d => d.cfo), ...fData.map(d => d.fcf)])
-  const bUnit = chartUnit([...bData.map(d => d.assets), ...bData.map(d => d.liabilities), ...bData.map(d => d.equity)])
+  const rUnit = moneyUnit([...rData.map(d => d.revenue), ...rData.map(d => d.net_income)])
+  const fUnit = moneyUnit([...fData.map(d => d.cfo), ...fData.map(d => d.fcf)])
+  const bUnit = moneyUnit([...bData.map(d => d.assets), ...bData.map(d => d.liabilities), ...bData.map(d => d.equity)])
 
   // Si no hay ningún gráfico con datos, no mostramos el bloque.
   const middleEmpty = isBank ? nplData.length === 0 : fData.length === 0
   if (rData.length === 0 && bData.length === 0 && middleEmpty) return null
 
+  const last = arr => arr[arr.length - 1]
+  const xi = n => xTickInterval(n, mobile)
+  const tipProps = { cursor: ax.cursor, wrapperStyle: ax.tooltipWrap, allowEscapeViewBox: { x: false, y: true } }
+
   return (
     <div>
-      <style>{`
-        .stmt-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
-        @media (min-width: 860px) { .stmt-grid { grid-template-columns: 1fr 1fr 1fr; } }
-        .stmt-chart { height: 200px; }
-        @media (max-width: 768px) { .stmt-chart { height: 160px; } }
-      `}</style>
+      <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', margin: '0 0 12px' }}>Evolución financiera</p>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-        <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>Evolución financiera</p>
-      </div>
-
-      <div className="stmt-grid">
+      <ChartGrid cols={3}>
         {/* 1 — RESULTADOS */}
-        <ChartCard title="Resultados" data={rData}>
-          <BarChart data={rData} margin={{ top: 6, right: 4, left: 0, bottom: 0 }} barGap={2}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-2)" vertical={false} />
-            <XAxis dataKey="year" {...axisProps} />
-            <YAxis {...axisProps} width={42} tickFormatter={v => fmtUnit(v, rUnit)} />
-            <Tooltip content={<ResultsTooltip unit={rUnit} />} cursor={{ fill: 'var(--surface-2)' }} />
-            <Legend wrapperStyle={{ fontSize: 10 }} />
-            <Bar dataKey="revenue" name="Ingresos" fill={COL.income} radius={[2, 2, 0, 0]} />
-            <Bar dataKey="net_income" name="Beneficio neto" radius={[2, 2, 0, 0]}>
-              {rData.map((d, i) => <Cell key={i} fill={d.net_income < 0 ? COL.neg : COL.profit} />)}
-            </Bar>
-          </BarChart>
-        </ChartCard>
+        {rData.length > 0 && (
+          <ChartFrame
+            title="Resultados" unit={rUnit.pill}
+            subtitle={rUnit.word ? `Importes en ${rUnit.word}` : undefined}
+            legend={[{ label: 'Ingresos', color: c.blue }, { label: 'Beneficio neto', color: c.positive }]}
+            summary={last(rData) ? [
+              { label: `${last(rData).year} · Ingresos`, value: fmtMoney(last(rData).revenue, currency) },
+              { label: 'Beneficio', value: fmtMoney(last(rData).net_income, currency) },
+              ...(last(rData).netMargin != null ? [{ label: 'Margen neto', value: fmtPctC(last(rData).netMargin) }] : []),
+            ] : null}
+          >
+            <BarChart data={rData} margin={ax.margin} barGap={3} barCategoryGap="26%">
+              <CartesianGrid {...ax.grid} />
+              <XAxis dataKey="year" {...ax.x} interval={xi(rData.length)} />
+              <YAxis {...ax.y} tickFormatter={v => fmtTick(v, rUnit)} />
+              <Tooltip content={<ResultsTooltip c={c} cur={currency} />} {...tipProps} />
+              <Bar dataKey="revenue" name="Ingresos" fill={c.blue} {...ax.bar} />
+              <Bar dataKey="net_income" name="Beneficio neto" {...ax.bar}>
+                {rData.map((d, i) => <Cell key={i} fill={d.net_income < 0 ? c.negative : c.positive} />)}
+              </Bar>
+            </BarChart>
+          </ChartFrame>
+        )}
 
         {/* 2 — En banca: evolución del NPL (morosidad, solo si hay datos). Resto: FCF. */}
         {isBank ? (nplData.length > 0 && (
-          <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '12px 12px 6px' }}>
-            <p style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 }}>Morosidad (NPL)</p>
-            <div className="stmt-chart"><ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={nplData} margin={{ top: 6, right: 4, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-2)" vertical={false} />
-                <XAxis dataKey="period" {...axisProps} />
-                <YAxis {...axisProps} width={42} tickFormatter={v => v + '%'} />
-                <Tooltip cursor={{ fill: 'var(--surface-2)' }} contentStyle={{ background: 'var(--bg-elev)', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 11 }} formatter={v => [v.toFixed(2) + '%', 'NPL']} />
-                <Line dataKey="npl" name="NPL %" stroke="var(--negative)" strokeWidth={2} dot={{ r: 3, fill: 'var(--negative)' }} />
-              </ComposedChart>
-            </ResponsiveContainer></div>
-          </div>
-        )) : (
-          <ChartCard title="Flujo de caja libre" data={fData}>
-            <BarChart data={fData} margin={{ top: 6, right: 4, left: 0, bottom: 0 }} barGap={2}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-2)" vertical={false} />
-              <XAxis dataKey="year" {...axisProps} />
-              <YAxis {...axisProps} width={42} tickFormatter={v => fmtUnit(v, fUnit)} />
-              <Tooltip content={<FcfTooltip unit={fUnit} />} cursor={{ fill: 'var(--surface-2)' }} />
-              <Legend wrapperStyle={{ fontSize: 10 }} />
-              <Bar dataKey="cfo" name="CFO" fill={COL.income} radius={[2, 2, 0, 0]} />
-              <Bar dataKey="fcf" name="FCF" radius={[2, 2, 0, 0]}>
-                {fData.map((d, i) => <Cell key={i} fill={d.fcf < 0 && !isUtility ? COL.neg : COL.profit} />)}
+          <ChartFrame
+            title="Morosidad (NPL)" unit="%"
+            summary={[{ label: `${last(nplData).period}`, value: fmtPctC(last(nplData).npl, 2) }]}
+          >
+            <ComposedChart data={nplData} margin={ax.margin}>
+              <CartesianGrid {...ax.grid} />
+              <XAxis dataKey="period" {...ax.x} interval={xi(nplData.length)} />
+              <YAxis {...ax.y} allowDecimals tickFormatter={v => v + '%'} />
+              <Tooltip {...tipProps} content={({ active, payload }) => active && payload?.length
+                ? <TipBox title={payload[0].payload.period} rows={[{ label: 'NPL', value: fmtPctC(payload[0].payload.npl, 2), color: c.negative }]} /> : null} />
+              <Line dataKey="npl" name="NPL %" stroke={c.negative} strokeWidth={2.5} dot={{ r: 3.5, fill: c.negative, strokeWidth: 0 }} activeDot={{ r: 5 }} />
+            </ComposedChart>
+          </ChartFrame>
+        )) : (fData.length > 0 && (
+          <ChartFrame
+            title="Flujo de caja libre" unit={fUnit.pill}
+            subtitle={fUnit.word ? `Importes en ${fUnit.word}` : undefined}
+            legend={[{ label: 'Flujo operativo (CFO)', color: c.blue }, { label: 'Caja libre (FCF)', color: c.positive }]}
+            summary={last(fData) ? [
+              { label: `${last(fData).year} · CFO`, value: fmtMoney(last(fData).cfo, currency) },
+              { label: 'FCF', value: fmtMoney(last(fData).fcf, currency) },
+              ...(last(fData).conv != null ? [{ label: 'Conversión', value: fmtPctC(last(fData).conv, 0) }] : []),
+            ] : null}
+          >
+            <BarChart data={fData} margin={ax.margin} barGap={3} barCategoryGap="26%">
+              <CartesianGrid {...ax.grid} />
+              <XAxis dataKey="year" {...ax.x} interval={xi(fData.length)} />
+              <YAxis {...ax.y} tickFormatter={v => fmtTick(v, fUnit)} />
+              <Tooltip content={<FcfTooltip c={c} cur={currency} />} {...tipProps} />
+              <Bar dataKey="cfo" name="CFO" fill={c.blue} {...ax.bar} />
+              <Bar dataKey="fcf" name="FCF" {...ax.bar}>
+                {fData.map((d, i) => <Cell key={i} fill={d.fcf < 0 && !isUtility ? c.negative : c.positive} />)}
               </Bar>
             </BarChart>
-          </ChartCard>
-        )}
+          </ChartFrame>
+        ))}
 
         {/* 3 — BALANCE */}
-        <ChartCard title="Balance" data={bData}>
-          <ComposedChart data={bData} margin={{ top: 6, right: 4, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--surface-2)" vertical={false} />
-            <XAxis dataKey="year" {...axisProps} />
-            <YAxis {...axisProps} width={42} tickFormatter={v => fmtUnit(v, bUnit)} />
-            <Tooltip content={<BalanceTooltip unit={bUnit} />} cursor={{ fill: 'var(--surface-2)' }} />
-            <Legend wrapperStyle={{ fontSize: 10 }} />
-            <Bar dataKey="equity" name="Patrimonio neto" stackId="balance" radius={[0, 0, 0, 0]}>
-              {bData.map((d, i) => <Cell key={i} fill={d.equity < 0 ? COL.neg : COL.equity} />)}
-            </Bar>
-            <Bar dataKey="liabilities" name="Pasivo total" stackId="balance" fill={COL.liab} radius={[2, 2, 0, 0]} />
-            <Line dataKey="assets" name="Activo total" stroke={COL.assets} strokeWidth={2} dot={{ r: 2.5, fill: COL.assets }} />
-          </ComposedChart>
-        </ChartCard>
-      </div>
+        {bData.length > 0 && (
+          <ChartFrame
+            title="Balance" unit={bUnit.pill}
+            subtitle={bUnit.word ? `Importes en ${bUnit.word}` : undefined}
+            legend={[{ label: 'Patrimonio neto', color: c.accent }, { label: 'Pasivo total', color: c.negative }, { label: 'Activo total', color: c.warning, kind: 'line' }]}
+            summary={last(bData) ? [
+              { label: `${last(bData).year} · Activo`, value: fmtMoney(last(bData).assets, currency) },
+              { label: 'Patrimonio', value: fmtMoney(last(bData).equity, currency) },
+              ...(last(bData).debtRatio != null ? [{ label: 'Deuda/activo', value: fmtPctC(last(bData).debtRatio, 0) }] : []),
+            ] : null}
+          >
+            <ComposedChart data={bData} margin={ax.margin}>
+              <CartesianGrid {...ax.grid} />
+              <XAxis dataKey="year" {...ax.x} interval={xi(bData.length)} />
+              <YAxis {...ax.y} tickFormatter={v => fmtTick(v, bUnit)} />
+              <Tooltip content={<BalanceTooltip c={c} cur={currency} />} {...tipProps} />
+              <Bar dataKey="equity" name="Patrimonio neto" stackId="balance" maxBarSize={ax.bar.maxBarSize}>
+                {bData.map((d, i) => <Cell key={i} fill={d.equity < 0 ? c.negative : c.accent} />)}
+              </Bar>
+              <Bar dataKey="liabilities" name="Pasivo total" stackId="balance" fill={c.negative} fillOpacity={0.85} radius={ax.bar.radius} maxBarSize={ax.bar.maxBarSize} />
+              <Line dataKey="assets" name="Activo total" stroke={c.warning} strokeWidth={2.5} dot={{ r: 3.5, fill: c.warning, strokeWidth: 0 }} activeDot={{ r: 5 }} />
+            </ComposedChart>
+          </ChartFrame>
+        )}
+      </ChartGrid>
     </div>
   )
 }
