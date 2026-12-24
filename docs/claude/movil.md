@@ -1,0 +1,20 @@
+# EverDiv — movil
+
+> Detalle movido desde CLAUDE.md (24-dic-2026). Se lee solo cuando hace falta.
+
+## App Android (TWA) + experiencia móvil (dic-2026)
+- **TWA** = la web empaquetada con Bubblewrap (`android/`, paquete `com.everdiv.app`, ver `android/README.md` con las notas de build en Windows: `enableSiteSettingsShortcut:true`, `minifyEnabled false`, JDK sin espacios en `C:\jdk17`). Sin código nativo; carga la web EN VIVO → los cambios de la web se ven sin reinstalar. v1 sin pagos dentro de la app (suscripción solo por web; Play Billing más adelante si hay base de usuarios). Keystore `android/everdiv-upload.keystore` (fuera de git) y su contraseña en `~/.bubblewrap/everdiv-keystore-password.txt`.
+- `/.well-known/assetlinks.json` (route handler, env `ANDROID_SHA256_FINGERPRINTS` + `ANDROID_PACKAGE_NAME`): vacío hasta tener la huella de Play. Hasta entonces la app muestra la barra de Chrome. Manifest con iconos PNG 192/512/maskable. Huella de la clave de SUBIDA: ver README/historial.
+- **`components/MobileTabBar.js`** (montada en `app/layout.js`): barra de pestañas inferior SOLO <760px (Mercados · Screener · Cartera · Watchlist · Más) con hoja "Más". Solo en secciones de la app (lista `SHOW`), oculta la hamburguesa de `NavMenu` y eleva el aviso de cookies (`data-cookie-notice`). `viewport-fit=cover` + safe-area.
+- **`loading.js`** con `components/PageSkeleton.js` (esqueletos con shimmer) en las rutas principales: sin pantalla en blanco mientras el servidor calcula.
+- **Rendimiento**: `lib/memo.js` (`memoAsync`, TTL + dedupe + stale-on-error; test `memo.test.mjs`) para datos GLOBALES (nunca por usuario/premium): fundamentales del screener y resultado de `buildScreenerCompanies` (10 min), `dict_overrides` (60 s), parte global de `/novedades` (15 min por país/día). El admin invalida con `clearMemo` al editar el DICT. TTFB screener 2,4-3 s → ~0,5 s; ficha 1,5-2 s → ~0,45 s. `/cartera` y la home pintan al instante con datos guardados y refrescan precios (`/api/precios`) en segundo plano.
+- **GitHub Actions**: los crons se desactivan por inactividad (60 días sin commits) → `keepalive.yml` mensual. El workflow de FMP necesitaba Node 24 (supabase-js exige WebSocket nativo). El CI `test.yml` ahora hace `npm ci` (fallaba desde julio por `infografia.test` → supabase-js). Tras reactivar workflows hay que LANZARLOS A MANO (`gh workflow run`) o esperar a su hora.
+
+## App nativa Android (Expo) — `mobile/` (dic-2026)
+- Decisión del usuario: app **100 % nativa** (la TWA daba lentitud y sensación de web). Expo SDK 58 + Expo Router + TypeScript, `com.everdiv.app`. Ver `mobile/README.md` (arquitectura, cómo compilar en Windows, pendientes).
+- **API móvil** `webapp/app/api/mobile/v1/*` (`me`, `markets`, `screener`, `company/[ticker]`, `portfolio`, `watchlist`) con `Authorization: Bearer <token Supabase>` (`lib/mobile-auth.js`: valida el token y crea un cliente con ESE token → RLS del usuario). El **gating premium se aplica en el servidor**. Reutiliza las funciones puras de la web (`enrichPositions`, `computeDGIScore`, `buildScreenerCompanies`…).
+- App: `src/lib/api.ts` (`useApi` = stale-while-revalidate), `src/lib/theme.ts` (tokens), `components/charts/PriceChart.tsx` (SVG táctil a tamaño real). v1 sin pagos dentro; faltan alta/edición de posiciones, push (FCM), biometría, firma de release con el keystore de subida.
+- **Screener nativo = mismo motor que la web**: `webapp/lib/screener-query.js` (filtros y órdenes compartidos, incl. premium). No simplificarlo en la app: el usuario lo rechazó.
+- **Login con Google** en la app: redirect `everdiv://**` añadido en Supabase Auth.
+- **Actualización automática**: `mobile_android.yml` compila en GitHub y publica APK + `latest.json` en la release `android-latest` (versionCode = 1000 + run_number); la app consulta el endpoint `app-version`, avisa e instala. De momento firmado con la clave de debug (ver PENDIENTE, punto 6).
+
