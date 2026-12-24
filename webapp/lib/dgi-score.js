@@ -6,6 +6,7 @@ import { computeBankMetrics, effectiveBankMetrics } from '@/lib/bank-metrics'
 import { computeInsurerMetrics, effectiveInsurerMetrics } from '@/lib/insurer-metrics'
 import { buildReitMetrics } from '@/lib/reit-metrics'
 import { computeOilBreakeven } from '@/lib/energy-breakeven'
+import { moatErosion } from '@/lib/screener'
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
@@ -67,6 +68,32 @@ function catScore(metrics, minRequired = 3) {
   if (totalW === 0) return null
   return Math.round(avail.reduce((s, m) => s + m.score * m.weight, 0) / totalW * 10) / 10
 }
+
+// Por debajo de esta cobertura no hay datos para puntuar: la nota saldría de cuatro métricas
+// sueltas (investment trusts con 9,4) y se publicaría como si fuera completa.
+export const MIN_COVERAGE = 0.6
+
+// Métricas que solo existen si se rellenan a mano: su ausencia no es un fallo de datos.
+const MANUAL_KEYS = new Set(['cet1', 'npl', 'combined', 'solvency', 'loss', 'expense'])
+// Con inflación muy alta los crecimientos nominales no miden nada.
+const NOMINAL_GROWTH_KEYS = new Set(['revCagr', 'niCagr', 'divCagr', 'epsCagr', 'gwpCagr', 'fcfCagr', 'debtTrend'])
+
+const NO_ROIC_SECTORS = new Set(['bank', 'insurer', 'reit'])
+
+// En financieras y REITs el ROIC y el margen operativo no miden el negocio: solo cuentan los ingresos.
+export const isMoatEroding = (data, sectorType) => NO_ROIC_SECTORS.has(sectorType)
+  ? data.revenue_cagr5 != null && Number(data.revenue_cagr5) < -2
+  : moatErosion(data)
+
+// Fracción (0–1) del peso de una categoría que tiene dato.
+function metricCoverage(metrics) {
+  const m = metrics.filter(x => x.score != null || !(MANUAL_KEYS.has(x.key) || x.excluded))
+  const all = m.reduce((s, x) => s + x.weight, 0)
+  return all > 0 ? m.filter(x => x.score != null).reduce((s, x) => s + x.weight, 0) / all : 0
+}
+
+const dropNominalGrowth = metrics => metrics.map(m =>
+  NOMINAL_GROWTH_KEYS.has(m.key) ? { ...m, score: null, available: false, excluded: true } : m)
 
 // ── Sector / Industry detection ────────────────────────────────────────────
 
@@ -559,7 +586,7 @@ function buildDividend(data, streak, cagr, sectorType, divHistory, secM = null) 
   return [
     mk('yield','Yield actual',yld != null ? fmtPct(yld) : '—',yldScore,0.20,'Rentabilidad por dividendo al precio actual. Se calcula sobre el dividendo del año anterior — no incluye el año en curso.'),
     mk('streak','Racha consecutiva',streak > 0 ? `${streak} años` : '—',streakScore,0.25,'Una racha larga es la mejor evidencia de compromiso con el dividendo y estabilidad del negocio.'),
-    mk('divCagr','CAGR dividendo 5a',cagrPct != null ? fmtPct(cagrPct) : '—',bs(cagrPct,[[0,2],[2,4],[5,6],[8,8],[12,10]]),0.25,'Un CAGR alto compensa un yield inicial bajo. Una empresa con yield 2% y CAGR 12% puede superar en renta a otra con yield 5% y CAGR 2%.'),
+    mk('divCagr','CAGR dividendo 5a',cagrPct != null ? fmtPct(cagrPct) : '—',cagrPct > 50 ? 5 : bs(cagrPct,[[0,2],[2,4],[5,6],[8,8],[12,10]]),0.25,'Un CAGR alto compensa un yield inicial bajo. Una empresa con yield 2% y CAGR 12% puede superar en renta a otra con yield 5% y CAGR 2%.'),
     mk('payoutFcf',payoutLabel,fmtPct(reitAffo != null ? reitAffo : (useEarnings ? peps : pfcf)),pfcfFinal,0.15,payoutTooltip),
     mk('payoutEps',reitAffo != null ? 'Payout FFO' : (useEarnings && payoutNormalized ? 'Payout (norm.)' : 'Payout BPA'),fmtPct(reitAffo != null ? payoutFfoVal : peps),payout2Score,0.10,reitAffo != null ? 'Payout sobre FFO — complementa al AFFO.' : payoutNormalized ? 'Payout sobre el beneficio medio de 5 años (ciclo).' : 'Complementa al payout FCF. Si ambos son altos el dividendo es claramente exigente.'),
     mk('consistency','Consistencia histórica','—',divCutScore,0.05,'Penaliza si la empresa ha recortado el dividendo en los últimos 10 años. Un recorte en 2020 se trata con más benevolencia.'),
@@ -807,6 +834,8 @@ function buildPenalties(data, sectorType, paysDividend = true) {
     }
   }
 
+  if (isMoatEroding(data, sectorType)) penalties.push({ reason: 'Ventaja competitiva en erosión — ingresos en declive o rentabilidad muy baja', amount: 1.0 })
+
   const mt = exMarginTrend(data)
   if (mt != null && mt < -5) penalties.push({ reason: 'Deterioro sostenido de márgenes (>5pp en 4 años)', amount: 0.3 })
 
@@ -874,9 +903,10 @@ export function computeDGIScore(data, streak, cagr, dcf, type, paysDividend, ban
 
   const ind = detectIndustryType(data.sector, data.industry)
 
-  const qualityM   = buildQuality(data, sectorType, ind, secM)
-  const dividendM  = buildDividend(data, streak, cagr, sectorType, data.divHistory || [], secM)
-  const financialM = buildFinancial(data, sectorType, secM)
+  const adj = data._highInflation ? dropNominalGrowth : m => m
+  const qualityM   = adj(buildQuality(data, sectorType, ind, secM))
+  const dividendM  = adj(buildDividend(data, streak, cagr, sectorType, data.divHistory || [], secM))
+  const financialM = adj(buildFinancial(data, sectorType, secM))
   const valuationM = buildValuation(data, dcf, sectorType, secM)
 
   const qS = catScore(qualityM,  Math.min(3, qualityM.length))
@@ -886,11 +916,17 @@ export function computeDGIScore(data, streak, cagr, dcf, type, paysDividend, ban
   const fS = catScore(financialM, 3)
   const vS = catScore(valuationM, 2)
 
-  const hasData = [qS, dS, fS, vS].filter(x => x != null).length >= 2
+  const coverage = Math.round((
+    metricCoverage(qualityM) * w.quality +
+    (noDividend ? 1 : metricCoverage(dividendM)) * w.dividend +
+    metricCoverage(financialM) * w.financial +
+    metricCoverage(valuationM) * w.valuation) * 100) / 100
+
+  const hasData = coverage >= MIN_COVERAGE && [qS, dS, fS, vS].filter(x => x != null).length >= 2
 
   if (!hasData) return {
     total: null, sectorType, sectorLabel: sectorLabels[sectorType],
-    categories: [], penalties: [], hasData: false,
+    categories: [], penalties: [], hasData: false, coverage,
     methodology: `Metodología de scoring adaptada para ${sectorLabels[sectorType]}`,
   }
 
@@ -908,7 +944,7 @@ export function computeDGIScore(data, streak, cagr, dcf, type, paysDividend, ban
   const penaltyTotal = penalties.reduce((s, p) => s + p.amount, 0)
   // Bonificaciones por tendencia positiva (adicionales, cap +1.0). No tocan los
   // umbrales ni las penalizaciones: se suman a la nota final tras penalizaciones.
-  const bonus        = computeBonuses({ ...data, divHistory: data.divHistory || [] }, sectorType)
+  const bonus        = data._highInflation ? { total: 0, applied: [] } : computeBonuses({ ...data, divHistory: data.divHistory || [] }, sectorType)
   const total        = prepenalty != null ? Math.min(10, Math.max(1, Math.round((prepenalty - penaltyTotal + bonus.total) * 10) / 10)) : null
 
   return {
@@ -927,6 +963,7 @@ export function computeDGIScore(data, streak, cagr, dcf, type, paysDividend, ban
     bonuses: bonus.applied,
     bonusTotal: bonus.total,
     hasData: true,
+    coverage,
     methodology: `Metodología de scoring adaptada para ${sectorLabels[sectorType]}`,
   }
 }

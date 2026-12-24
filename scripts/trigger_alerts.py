@@ -1,7 +1,8 @@
 """
 trigger_alerts.py
 -----------------
-Pide a la web que compruebe las alertas de watchlist. Lo lanza update_all.yml al terminar los precios.
+Pide a la web que recalcule las notas y compruebe las alertas de watchlist, en ese orden (la alerta de
+zona de compra usa la nota). Lo lanza update_all.yml al terminar cada carga de datos.
 
 El token se deriva de la clave de servicio (HMAC), que la web también tiene: misma receta que
 webapp/lib/cron-auth.js. La clave no se envía.
@@ -14,7 +15,8 @@ import sys
 
 import requests
 
-URL = "https://www.everdiv.com/api/check-watchlist-alerts"
+BASE = "https://www.everdiv.com/api"
+STEPS = [("/cron/snapshot-scores", 310), ("/check-watchlist-alerts", 90)]
 
 
 def cron_token(service_key: str) -> str:
@@ -23,6 +25,14 @@ def cron_token(service_key: str) -> str:
 
 if __name__ == "__main__":
     token = cron_token(os.environ["SUPABASE_SERVICE_ROLE_KEY"])
-    res = requests.get(URL, headers={"Authorization": f"Bearer {token}"}, timeout=90)
-    print(res.status_code, res.text[:300])
-    sys.exit(0 if res.ok else 1)
+    ok = True
+    for path, timeout in STEPS:
+        # Si fallan las notas, las alertas se comprueban igual con las anteriores.
+        try:
+            res = requests.get(BASE + path, headers={"Authorization": f"Bearer {token}"}, timeout=timeout)
+            print(path, res.status_code, res.text[:300])
+            ok = ok and res.ok
+        except requests.RequestException as e:
+            print(path, type(e).__name__)
+            ok = False
+    sys.exit(0 if ok else 1)

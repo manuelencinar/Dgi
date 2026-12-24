@@ -12,11 +12,14 @@ const EQUITY_ROWS = ['Patrimonio Neto', 'Total Stockholder Equity', 'Stockholder
 
 function latestEquity(balance) {
   for (const k of EQUITY_ROWS) {
-    const v = balance?.data?.[k]?.[0]
-    if (v != null && !isNaN(v)) return Number(v)
+    const v = balance?.data?.[k]?.find(x => x != null && !isNaN(x))
+    if (v != null) return Number(v)
   }
   return null
 }
+
+// Divisas con inflación tan alta que las cifras nominales (crecimiento, DCF) no son comparables.
+const HIGH_INFLATION = new Set(['TRY', 'ARS'])
 
 // Precio / valor contable derivado del balance cuando no viene informado.
 export function priceToBook(f) {
@@ -40,6 +43,8 @@ export function scoreCompany(f, { type = 'general', currency = 'USD', manual = {
   const recent = recentRevenueYoY(quarterly)
   if (recent != null) detail._recentRevYoY = recent
 
+  if (HIGH_INFLATION.has(currency)) detail._highInflation = true
+
   const streak = detail.div_streak ?? 0
   const cagr = detail.div_cagr5 != null ? detail.div_cagr5 / 100 : null
   const bank = isCreditRiskFinancial(type, f.sector, f.industry) ? effectiveBankMetrics(computeBankMetrics(detail), manual.bank || []) : null
@@ -47,7 +52,10 @@ export function scoreCompany(f, { type = 'general', currency = 'USD', manual = {
   const reit = type === 'reit' || f.sector === 'Real Estate' ? buildReitMetrics(detail, manual.reit || null) : null
 
   const moat = computeMoat(detail, streak)
-  const dcf = computeValuation(detail, moat?.width ?? 'none', type, currency)
+  let dcf = computeValuation(detail, moat?.width ?? 'none', type, currency)
+  if (dcf?.available && detail._highInflation) {
+    dcf = { ...dcf, available: false, intrinsicValue: null, mos: null, unavailableReason: 'La inflación del país distorsiona las cuentas: no se puede proyectar un valor intrínseco fiable.' }
+  }
   const score = computeDGIScore(detail, streak, cagr, dcf, type, detail.pays_dividend ?? null, bank, insurer, reit)
   return { detail, streak, cagr, moat, dcf, score, bank, insurer, reit }
 }

@@ -6,7 +6,7 @@ import { cronToken, isCronAuthorized } from '../lib/cron-auth.js'
 const NOW = new Date('2026-12-24T07:00:00Z')   // jueves; el último cierre exigible es el del miércoles 23
 const log = (d, x = {}) => ({ created_at: `${d}T05:00:00Z`, status: 'ok', details: {}, ...x })
 const sano = (x = {}) => ({
-  pricesDate: '2026-12-23', fxDate: '2026-12-23', scoresDate: '2026-12-21',
+  pricesDate: '2026-12-23', fxDate: '2026-12-23', scoresRun: log('2026-12-23'),
   pricesRun: log('2026-12-23', { details: { coverage: 98.2 } }), fundamentalsRun: log('2026-12-24'),
   marketRun: log('2026-12-19'), fundsRun: log('2026-12-20'),
   benchmarks: Object.fromEntries(BENCHMARKS.map(t => [t, '2026-12-23'])), ...x,
@@ -40,6 +40,11 @@ test('GitHub parado: fundamentales y repaso semanal en rojo', () => {
   const h = evaluateHealth(sano({ fundamentalsRun: log('2026-12-10'), marketRun: null }), NOW)
   assert.equal(src(h, 'fundamentals').status, 'stale')
   assert.equal(src(h, 'market').status, 'stale')
+})
+
+test('un cálculo de notas fallido sale en rojo aunque sea de hoy', () => {
+  const h = evaluateHealth(sano({ scoresRun: log('2026-12-24', { status: 'error' }) }), NOW)
+  assert.equal(src(h, 'scores').status, 'stale')
 })
 
 test('avisa de lo nuevo y recuerda cada 3 días', () => {

@@ -57,9 +57,9 @@ jobs:
         env:
           SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      # Las alertas se comprueban cuando los precios ya están guardados, no a una hora fija. También si
+      # Notas y alertas se calculan cuando los precios ya están guardados, no a una hora fija. También si
       # la cobertura ha sido baja (paso anterior en rojo): lo que sí ha llegado es válido.
-      - name: Comprobar alertas de watchlist
+      - name: Recalcular notas y comprobar alertas
         if: always()
         run: python scripts/trigger_alerts.py
         env:
@@ -87,6 +87,11 @@ jobs:
           SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TWELVEDATA_API_KEY:        ${{ secrets.TWELVEDATA_API_KEY }}
+      - name: Recalcular notas y comprobar alertas
+        if: always()
+        run: python scripts/trigger_alerts.py
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
 
 # ── JOB 3: Repaso semanal de cotización (sábados) ───────────────────────────
   update_market:
@@ -108,6 +113,11 @@ jobs:
         run: python scripts/update_market.py
         env:
           SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      - name: Recalcular notas y comprobar alertas
+        if: always()
+        run: python scripts/trigger_alerts.py
+        env:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
 
 # ── JOB 4: ETFs y fondos (domingos) ───────────────────────
