@@ -3,6 +3,8 @@ import { MARKETS } from '@/lib/markets'
 import { getIndexConstituents } from '@/lib/index-constituents'
 
 const DAY = 24 * 3600 * 1000
+// Las cuentas se descargan una vez por trimestre: hasta 120 días sin tocar es lo normal
+const OUTDATED_DAYS = 120
 
 // Campos críticos (proxies escalares de revenue/fcf/net income/total debt)
 const CRITICAL = [
@@ -80,7 +82,7 @@ export function computeDataStats(fundamentals) {
   const missing = dictTickers.filter(t => !fundByTicker[t])
   const now = Date.now()
 
-  const outdated = fundamentals.filter(f => f.updated_at && (now - new Date(f.updated_at).getTime()) > 30 * DAY)
+  const outdated = fundamentals.filter(f => f.updated_at && (now - new Date(f.updated_at).getTime()) > OUTDATED_DAYS * DAY)
   // Incompletos REALES: les falta algún dato crítico. No cuentan las empresas
   // que no reparten dividendo y solo "les falta" el DPS (eso es correcto).
   const incomplete = fundamentals.filter(f => missingCriticalFields(f).length > 0)
@@ -121,7 +123,7 @@ export function getOutdatedCompanies(fundamentals) {
   const dictByTicker = Object.fromEntries(DICT.map(d => [d[1], d]))
   const now = Date.now()
   return fundamentals
-    .filter(f => f.updated_at && (now - new Date(f.updated_at).getTime()) > 30 * DAY)
+    .filter(f => f.updated_at && (now - new Date(f.updated_at).getTime()) > OUTDATED_DAYS * DAY)
     .map(f => ({ ticker: f.ticker, name: dictByTicker[f.ticker]?.[0] ?? f.ticker, updated_at: f.updated_at }))
     .sort((a, b) => new Date(a.updated_at) - new Date(b.updated_at))
 }

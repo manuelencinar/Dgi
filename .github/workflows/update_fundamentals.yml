@@ -1,9 +1,7 @@
 name: Actualizar fundamentales
 
 on:
-  schedule:
-    - cron: '0 6 * * 0'   # Cada domingo a las 6:00 UTC
-  workflow_dispatch:        # Ejecución manual desde GitHub
+  workflow_dispatch:        # Manual (botón del dashboard). El run diario está en update_all.yml
 
 jobs:
   update:

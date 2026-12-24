@@ -11,7 +11,7 @@ Uso:
   python update_funds.py --dry-run           # Sin subir a Supabase
 """
 
-import os, re, time, json, argparse, logging
+import os, re, sys, time, json, argparse, logging
 from datetime import datetime, date
 from typing import Optional
 
@@ -745,6 +745,8 @@ def main():
 
     if not args.dry_run:
         log_to_supabase(ok, fail)
+        if len(fail) > len(ok):
+            sys.exit(2)
 
 
 if __name__ == "__main__":

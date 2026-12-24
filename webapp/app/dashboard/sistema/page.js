@@ -3,13 +3,11 @@ import SistemaClient from '@/components/dashboard/SistemaClient'
 
 export const dynamic = 'force-dynamic'
 
-function nextSunday6UTC() {
+// Hora del cron de fundamentales en update_all.yml
+function nextFundamentalsRun() {
   const now = new Date()
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 6, 0, 0))
-  const day = d.getUTCDay()
-  let add = (7 - day) % 7
-  if (add === 0 && now.getUTCHours() >= 6) add = 7
-  d.setUTCDate(d.getUTCDate() + add)
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 4, 23, 0))
+  if (d <= now) d.setUTCDate(d.getUTCDate() + 1)
   return d.toISOString()
 }
 
@@ -38,7 +36,7 @@ export default async function SistemaPage() {
     <SistemaClient
       pingMs={pingMs} pingOk={pingOk}
       lastRun={lastRun} logs={logs}
-      nextRun={nextSunday6UTC()}
+      nextRun={nextFundamentalsRun()}
     />
   )
 }

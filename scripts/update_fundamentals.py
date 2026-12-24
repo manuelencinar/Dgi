@@ -2,11 +2,15 @@
 """
 Descarga fundamentales de yfinance y escribe en company_fundamentals (Supabase).
 
+Solo se descargan las empresas a las que les toca: quien ya tiene sus últimas cuentas no se vuelve a
+mirar hasta que publica las siguientes (ver fundamentals_plan.py).
+
 Uso:
-  python update_fundamentals.py               # todos los tickers del DICT
-  python update_fundamentals.py --ticker AAPL # un solo ticker
-  python update_fundamentals.py --force       # ignorar caché de 7 días
-  python update_fundamentals.py --ttl 14      # TTL personalizado en días
+  python update_fundamentals.py               # las que toquen hoy
+  python update_fundamentals.py --ticker AAPL # un solo ticker (siempre se descarga)
+  python update_fundamentals.py --force       # todas, toque o no
+  python update_fundamentals.py --limit 300   # como mucho 300 (las demás, en el siguiente run)
+  python update_fundamentals.py --plan        # enseña qué tocaría hoy, sin descargar nada
 """
 
 import argparse
@@ -17,11 +21,14 @@ import re
 import sys
 import time
 import requests
+from collections import Counter
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
 load_dotenv(".env.local")
+
+import fundamentals_plan
 
 # ── Rutas ─────────────────────────────────────────────────────────────────
 
@@ -29,10 +36,9 @@ SCRIPT_DIR  = Path(__file__).parent
 WEBAPP_DIR  = SCRIPT_DIR.parent / "webapp"
 DICT_PATH   = WEBAPP_DIR / "data" / "dict.js"
 ENV_PATH    = WEBAPP_DIR / ".env.local"
-DEFAULT_TTL = 7
-BATCH_SIZE       = 50
-BATCH_DELAY      = 2.0
 PER_TICKER_DELAY = 1.5   # segundos entre tickers para no saturar yfinance
+COOLDOWNS        = [180, 300, 600, 900]   # esperas cuando la fuente nos frena; tras la última se deja para mañana
+MAX_ERROR_RATIO  = 0.2                    # por encima, el job sale en rojo
 
 # Fallback de dividendos UK (Yahoo suele no traer los del FTSE) vía Twelve Data
 TWELVE_KEY = os.environ.get("TWELVEDATA_API_KEY", "")
@@ -1309,10 +1315,33 @@ def compute_bonus_fields(is_stmt, bs_stmt, cf_stmt, div_history, sector, industr
     return out
 
 
+class RateLimited(Exception):
+    """La fuente nos ha frenado: lo descargado de esta empresa está incompleto y no vale."""
+
+
+_rate_limit_hits = 0
+
+def _watch_rate_limits():
+    """yfinance se traga el 429 y devuelve tablas VACÍAS, que acabarían pisando las cuentas buenas.
+    Se cuenta cada vez que crea la excepción, la muestre o no."""
+    from yfinance.exceptions import YFRateLimitError
+    if getattr(YFRateLimitError, "_watched", False):
+        return
+    original = YFRateLimitError.__init__
+    def init(self, *a, **k):
+        global _rate_limit_hits
+        _rate_limit_hits += 1
+        original(self, *a, **k)
+    YFRateLimitError.__init__ = init
+    YFRateLimitError._watched = True
+
+
 def fetch_ticker(sym):
+    hits_before = _rate_limit_hits
     try:
         import yfinance as yf
         import pandas as pd
+        _watch_rate_limits()
 
         tk = yf.Ticker(sym)
         info = tk.info or {}
@@ -1320,9 +1349,12 @@ def fetch_ticker(sym):
         # DataFrames financieros — silenciar errores individuales
         def safe_df(fn):
             try:
-                return fn()
+                out = fn()
             except Exception:
-                return pd.DataFrame()
+                out = pd.DataFrame()
+            if _rate_limit_hits > hits_before:
+                raise RateLimited(sym)
+            return out
 
         income    = safe_df(lambda: tk.income_stmt)
         q_income  = safe_df(lambda: tk.quarterly_income_stmt)
@@ -1669,29 +1701,28 @@ def fetch_ticker(sym):
         })
 
     except Exception as exc:
+        if isinstance(exc, RateLimited) or _rate_limit_hits > hits_before:
+            raise RateLimited(sym) from exc
         print(f"    fetch error: {exc}")
         return None
 
-# ── TTL check ─────────────────────────────────────────────────────────────
+# ── Qué hay guardado (para decidir a quién le toca) ───────────────────────
 
-def is_fresh(sb, ticker, ttl_days):
-    try:
-        resp = (
-            sb.table("company_fundamentals")
-            .select("updated_at, current_price, revenue_cagr5")
-            .eq("ticker", ticker)
-            .maybe_single()
-            .execute()
-        )
-        if not resp.data or not resp.data.get("updated_at"):
-            return False
-        # Fila stub/incompleta (yfinance devolvió vacío) → reintentar aunque sea reciente
-        if resp.data.get("current_price") is None or resp.data.get("revenue_cagr5") is None:
-            return False
-        updated = datetime.fromisoformat(resp.data["updated_at"].replace("Z", "+00:00"))
-        return (datetime.now(timezone.utc) - updated).days < ttl_days
-    except Exception:
-        return False
+PLAN_COLS = ("ticker,updated_at,current_price,next_earnings_date,"
+             "q:income_statement_quarterly->columns,a:income_statement_annual->columns")
+
+def load_plan_rows(sb, ticker=None):
+    """{ticker: {updated_at, current_price, next_earnings_date, q, a}} (q/a = periodos que ya tenemos)."""
+    out, start = {}, 0
+    while True:
+        q = sb.table("company_fundamentals").select(PLAN_COLS).order("ticker")
+        if ticker:
+            q = q.eq("ticker", ticker)
+        rows = q.range(start, start + 999).execute().data or []
+        out.update((r["ticker"], r) for r in rows)
+        if len(rows) < 1000:
+            return out
+        start += 1000
 
 # ── Upsert ────────────────────────────────────────────────────────────────
 
@@ -1759,16 +1790,17 @@ def update_funds(sb):
         pass
     return ok, err
 
-def write_admin_log(sb, ok, err, skip, failed_tickers, duration_s):
+def write_admin_log(sb, ok, err, skip, failed_tickers, duration_s, status, extra):
     """Registra el resultado del run en admin_logs."""
     try:
-        status = "error" if err > 0 else "ok"
         mins = int(duration_s // 60)
         secs = int(duration_s % 60)
         sb.table("admin_logs").insert({
             "event_type": "yfinance_run",
-            "description": f"{ok} actualizadas · {skip} omitidas · {err} errores",
+            "description": (f"{ok} actualizadas · {skip} al día · {err} errores"
+                            + (f" · {extra['pending']} pendientes" if extra["pending"] else "")),
             "details": {
+                **extra,
                 "updated": ok,
                 "skipped": skip,
                 "failed": err,
@@ -1869,15 +1901,32 @@ def compute_report_date(sb, ticker, data):
         data["last_report_date"] = prev_date            # sin cambios → preservar
 
 
-def upsert_company(sb, ticker, ttl_days, force):
-    if not force and is_fresh(sb, ticker, ttl_days):
-        print(f"  [{ticker}] omitido (datos recientes)")
-        return "skip"
+QUARTERLY = ("income_statement_quarterly", "balance_sheet_quarterly", "cashflow_quarterly")
 
+def _periods(stmt):
+    return (stmt or {}).get("columns") or []
+
+def upsert_company(sb, ticker, stored=None):
+    """Descarga y guarda. `stored`: su fila de load_plan_rows. Lanza RateLimited si nos frenan."""
     data = fetch_ticker(ticker)
     if data is None:
         print(f"  [{ticker}] ERROR: no se pudieron descargar datos")
         return "error"
+
+    # Una respuesta vacía NUNCA pisa cuentas que ya teníamos: se anota que se ha mirado y nada más.
+    stored = stored or {}
+    if ((stored.get("a") and not _periods(data.get("income_statement_annual")))
+            or (stored.get("current_price") is not None and data.get("current_price") is None)):
+        print(f"  [{ticker}] respuesta vacía: se conserva lo guardado")
+        try:
+            sb.table("company_fundamentals").update({"updated_at": data["updated_at"]}).eq("ticker", ticker).execute()
+        except Exception as exc:
+            print(f"  [{ticker}] ERROR: {exc}")
+            return "error"
+        return "empty"
+    if stored.get("q") and not _periods(data.get("income_statement_quarterly")):
+        for f in QUARTERLY:
+            data.pop(f, None)
 
     # Respetar datos manuales (prioridad permanente sobre yfinance)
     skipped = apply_manual_protection(sb, ticker, data)
@@ -1909,59 +1958,91 @@ def upsert_company(sb, ticker, ttl_days, force):
 
 # ── CLI ───────────────────────────────────────────────────────────────────
 
-def main():
+def main() -> int:
     env = load_env()
     sb  = get_supabase(env)
 
     parser = argparse.ArgumentParser(description="yfinance → company_fundamentals")
     parser.add_argument("--ticker", help="Un solo ticker, ej: AAPL")
-    parser.add_argument("--force",  action="store_true", help="Ignorar caché TTL")
-    parser.add_argument("--ttl",    type=int, default=DEFAULT_TTL)
+    parser.add_argument("--force",  action="store_true", help="Descargar todas, toque o no")
+    parser.add_argument("--limit",  type=int, default=None, help="Máximo de empresas en este run")
+    parser.add_argument("--minutes", type=int, default=300, help="Tiempo máximo del run")
+    parser.add_argument("--plan",   action="store_true", help="Solo mostrar qué tocaría hoy")
+    parser.add_argument("--checked-before", default=None, metavar="YYYY-MM-DD",
+                        help="Recuperación: no fiarse de los updated_at posteriores a esta fecha")
     args = parser.parse_args()
 
+    rows = load_plan_rows(sb, args.ticker.upper() if args.ticker else None)
     if args.ticker:
         tickers = [args.ticker.upper()]
+        due = [(tickers[0], "manual")]
     else:
         tickers = load_dict_tickers()
         added, removed = load_override_tickers(sb)
-        tickers = [t for t in tickers if t not in removed]
-        for t in added:
-            if t not in tickers:
-                tickers.append(t)
+        tickers = list(dict.fromkeys([t for t in tickers if t not in removed] + added))
         print(f"  {len(tickers)} tickers (DICT + {len(added)} añadidos por overrides, −{len(removed)} ocultados)")
+        seen = rows
+        if args.checked_before:
+            seen = {t: {**r, "updated_at": min(r.get("updated_at") or "", args.checked_before)} for t, r in rows.items()}
+        due = [(t, "forzada") for t in tickers] if args.force else \
+              fundamentals_plan.plan(tickers, seen, datetime.now(timezone.utc).date())
 
-    print(f"\nProcesando {len(tickers)} tickers (TTL={args.ttl}d, force={args.force})…\n")
+    reasons = Counter(r for _, r in due)
+    skip = len(tickers) - len(due)
+    print(f"\nLes toca a {len(due)} de {len(tickers)}: {dict(reasons)}\n")
+    if args.plan:
+        return 0
+    if args.limit:
+        due = due[:args.limit]
 
     start = time.time()
-    ok = err = skip = 0
+    ok = err = empty = done = waits = 0
     failed_tickers = []
-    for i, ticker in enumerate(tickers, 1):
-        print(f"[{i}/{len(tickers)}]", end=" ")
-        r = upsert_company(sb, ticker, args.ttl, args.force)
-        if r == "ok":     ok += 1
-        elif r == "skip": skip += 1
-        else:             err += 1; failed_tickers.append(ticker)
-
-        # Pausa entre tickers que tocan yfinance (no en los omitidos) para evitar rate limiting
-        if r != "skip":
-            time.sleep(PER_TICKER_DELAY)
-        # Pausa adicional cada lote
-        if i % BATCH_SIZE == 0:
-            print(f"\n  --- Pausa {BATCH_DELAY}s (lote {i // BATCH_SIZE}) ---\n")
-            time.sleep(BATCH_DELAY)
+    stopped = None
+    while done < len(due):
+        if time.time() - start > args.minutes * 60:
+            stopped = "tiempo"
+            break
+        ticker, reason = due[done]
+        print(f"[{done + 1}/{len(due)}] ({reason})", end=" ")
+        try:
+            r = upsert_company(sb, ticker, rows.get(ticker))
+        except RateLimited:
+            if waits >= len(COOLDOWNS):
+                stopped = "frenados"
+                print("frenados otra vez: se deja para el siguiente run")
+                break
+            print(f"frenados: espera de {COOLDOWNS[waits]}s y se repite")
+            time.sleep(COOLDOWNS[waits])
+            waits += 1
+            continue
+        waits = 0
+        done += 1
+        if r == "ok":      ok += 1
+        elif r == "empty": empty += 1
+        else:              err += 1; failed_tickers.append(ticker)
+        time.sleep(PER_TICKER_DELAY)
 
     duration = time.time() - start
+    pending = sum(reasons.values()) - done
     print(f"\n{'─'*40}")
-    print(f"Finalizado: {ok} OK  ·  {skip} omitidos  ·  {err} errores")
+    print(f"Finalizado: {ok} OK  ·  {skip} al día  ·  {empty} vacías  ·  {err} errores  ·  {pending} pendientes")
+    if args.ticker:
+        return 1 if err or stopped else 0
 
-    # Actualizar ETFs/fondos y registrar en admin_logs (solo en runs completos)
-    if not args.ticker:
+    bad = (stopped == "frenados" and done < 50) or (err > 5 and err > MAX_ERROR_RATIO * max(done, 1))
+    write_admin_log(sb, ok, err, skip, failed_tickers, duration,
+                    "error" if bad else "partial" if (err or stopped) else "ok",
+                    {"reasons": dict(reasons), "empty": empty, "pending": pending, "stopped": stopped})
+
+    # ETFs/fondos: una vez por semana (el precio diario ya lo lleva update_prices.py)
+    if datetime.now(timezone.utc).weekday() == 6 and stopped != "frenados":
         try:
             fok, ferr = update_funds(sb)
             print(f"\nETFs/fondos: {fok} OK · {ferr} errores")
         except Exception as exc:
             print(f"  update_funds error: {exc}")
-        write_admin_log(sb, ok, err, skip, failed_tickers, duration)
+    return 2 if bad else 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

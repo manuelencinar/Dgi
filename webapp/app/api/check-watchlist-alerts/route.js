@@ -3,11 +3,11 @@ import { createClient } from '@supabase/supabase-js'
 import { DICT } from '@/data/dict'
 import { sendEmail, emailShell, emailButton, APP_URL } from '@/lib/email'
 import { priceForYield } from '@/lib/watchlist'
+import { isCronAuthorized } from '@/lib/cron-auth'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-const ADMIN_EMAIL = 'vayaebookk@gmail.com'
 // Umbrales de la alerta "zona de compra" (alineados con el gate de buyZoneReason).
 const BUYZONE_MIN_SCORE = 6.5
 const BUYZONE_MIN_MOS = 0.20
@@ -25,9 +25,23 @@ function fmtPx(v, cur) {
   return cur === 'EUR' ? `${n} ${s}` : `${s}${n}`
 }
 
+// Consulta por lotes de tickers y paginada: la API corta en 1000 filas sin avisar.
+async function readAll(tickers, build) {
+  const out = []
+  for (let i = 0; i < tickers.length; i += 100) {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await build(tickers.slice(i, i + 100)).range(from, from + 999)
+      if (error) throw new Error(error.message)
+      out.push(...(data || []))
+      if ((data || []).length < 1000) break
+    }
+  }
+  return out
+}
+
+// La llama el job de precios al terminar (update_all.yml); el cron de Vercel queda como respaldo.
 export async function GET(request) {
-  const cronSecret = process.env.CRON_SECRET
-  if (cronSecret && request.headers.get('authorization') !== `Bearer ${cronSecret}`) {
+  if (!isCronAuthorized(request.headers.get('authorization'))) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
 
@@ -42,11 +56,11 @@ export async function GET(request) {
 
   // 2. Precio actual (último cierre de daily_prices) + fundamentales (dps, valor intrínseco)
   //    + último Score DGI (score_history) para la alerta "zona de compra".
-  const cutoff = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10)
-  const [{ data: priceRows }, { data: funds }, { data: scoreRows }] = await Promise.all([
-    client.from('daily_prices').select('ticker, close_price, date').in('ticker', tickers).gte('date', cutoff).order('date', { ascending: false }),
-    client.from('company_fundamentals').select('ticker, dps, current_price, intrinsic_value').in('ticker', tickers),
-    client.from('score_history').select('ticker, score, date').in('ticker', tickers).order('date', { ascending: false }),
+  const daysAgo = n => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10)
+  const [priceRows, funds, scoreRows] = await Promise.all([
+    readAll(tickers, t => client.from('daily_prices').select('ticker, close_price, date').in('ticker', t).gte('date', daysAgo(10)).order('date', { ascending: false }).order('ticker')),
+    readAll(tickers, t => client.from('company_fundamentals').select('ticker, dps, current_price, intrinsic_value').in('ticker', t).order('ticker')),
+    readAll(tickers, t => client.from('score_history').select('ticker, score, date').in('ticker', t).gte('date', daysAgo(45)).order('date', { ascending: false }).order('ticker')),
   ])
   const priceMap = {}
   for (const p of priceRows || []) if (!(p.ticker in priceMap)) priceMap[p.ticker] = Number(p.close_price)

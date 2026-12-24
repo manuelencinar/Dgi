@@ -2,7 +2,7 @@
 update_prices.py
 ----------------
 Descarga precios de cierre diarios de todas las empresas, ETFs y fondos
-usando yfinance bulk download — una sola llamada para todas las empresas.
+usando yfinance por lotes; qué se pide en cada run lo decide price_plan.py.
 
 También actualiza current_price en company_fundamentals y funds.
 
@@ -12,8 +12,8 @@ Uso:
   python update_prices.py --dry-run    # Sin subir a Supabase
 """
 
-import os, json, time, logging, argparse
-from datetime import datetime, date, timedelta
+import os, sys, json, time, logging, argparse
+from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -21,6 +21,8 @@ load_dotenv(".env.local")
 
 import yfinance as yf
 import pandas as pd
+
+import price_plan
 
 logging.basicConfig(
     level=logging.INFO,
@@ -81,6 +83,24 @@ def get_all_tickers() -> list[str]:
         log.error(f"Error obteniendo tickers: {e}")
         return []
 
+def get_last_prices(client, weeks: int = 6) -> dict:
+    """{ticker: (fecha del último cierre, cuándo se guardó)} de las últimas semanas."""
+    out, start = {}, 0
+    since = (date.today() - timedelta(weeks=weeks)).isoformat()
+    while True:
+        rows = (client.table("daily_prices").select("ticker,date,updated_at").gte("date", since)
+                .order("date", desc=True).order("ticker").range(start, start + 999).execute()).data or []
+        for r in rows:
+            if r["ticker"] not in out:   # orden descendente: la primera es la más reciente
+                saved = r.get("updated_at")
+                if saved:
+                    saved = pd.Timestamp(saved)
+                    saved = (saved.tz_localize("UTC") if saved.tzinfo is None else saved.tz_convert("UTC")).to_pydatetime()
+                out[r["ticker"]] = (date.fromisoformat(r["date"]), saved or None)
+        if len(rows) < 1000:
+            return out
+        start += 1000
+
 def get_fx_tickers() -> list[str]:
     """Genera los tickers de yfinance para los pares de divisa."""
     return [f"{currency}EUR=X" for currency in FX_PAIRS]
@@ -117,75 +137,94 @@ def _parse_batch(raw, batch) -> dict:
     return out
 
 
-def _download_round(tickers: list[str], period: str, batch_size: int, threads: int, pause: float,
-                    start: str | None = None, end: str | None = None) -> dict:
-    """Una pasada de descarga en lotes. Yahoo limita las peticiones: lotes pequeños + pocos hilos."""
-    got = {}
-    total_batches = (len(tickers) - 1) // batch_size + 1
-    for i in range(0, len(tickers), batch_size):
-        batch = tickers[i:i + batch_size]
-        n = i // batch_size + 1
-        if n == 1 or n % 5 == 0 or n == total_batches:
-            log.info(f"  Lote {n}/{total_batches} ({len(batch)} tickers) · acumulado {len(got)}")
-        try:
-            if len(batch) == 1:
-                hist = (yf.Ticker(batch[0]).history(start=start, end=end) if start
-                        else yf.Ticker(batch[0]).history(period=period))
-                if hist is not None and not hist.empty:
-                    d = {str(dt.date()): round(float(px), 4) for dt, px in hist["Close"].items() if px == px and px > 0}
-                    if d:
-                        got[batch[0]] = d
-            else:
-                rng = {"start": start, "end": end} if start else {"period": period}
-                raw = yf.download(batch, group_by="ticker", auto_adjust=True,
-                                  progress=False, threads=threads, **rng)
-                got.update(_parse_batch(raw, batch))
-        except Exception as e:
-            log.warning(f"  Error en lote {n}: {e}")
-        if i + batch_size < len(tickers):
-            time.sleep(pause)
-    return got
-
-
-def download_prices_bulk(tickers: list[str], days: int = 2, since: str | None = None) -> dict:
-    """
-    Descarga precios de cierre de todos los tickers.
-    Devuelve dict: {ticker: {date_str: price}}
-
-    Yahoo throttlea las descargas masivas desde GitHub Actions: con lotes de 500 y muchos
-    hilos devolvía "No data found" para más de la mitad. Ahora: lotes de 60 con 3 hilos y
-    una pasada de reintento (lotes cada vez más pequeños y más pausa) sobre lo que falte.
-    """
-    if not tickers:
+def _download_batch(batch: list[str], rng: dict, threads: int, parse=None) -> dict:
+    """Un lote. Nunca lanza: si falla devuelve lo que haya."""
+    try:
+        if parse:
+            return parse(yf.download(batch, group_by="ticker", progress=False, threads=threads, **rng), batch)
+        if len(batch) == 1:
+            hist = yf.Ticker(batch[0]).history(**rng)
+            if hist is None or hist.empty:
+                return {}
+            d = {str(dt.date()): round(float(px), 4) for dt, px in hist["Close"].items() if px == px and px > 0}
+            return {batch[0]: d} if d else {}
+        raw = yf.download(batch, group_by="ticker", auto_adjust=True, progress=False, threads=threads, **rng)
+        return _parse_batch(raw, batch)
+    except Exception as e:
+        log.warning(f"  Error en lote: {e}")
         return {}
 
-    log.info(f"Descargando precios de {len(tickers)} tickers en bulk...")
-    period = f"{max(days + 2, 5)}d"  # Buffer extra para fines de semana
-    # Recuperación tras una parada: rango [since, mañana) en vez de los últimos N días.
-    start = since
-    end = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d") if since else None
-    if since:
-        log.info(f"Modo recuperación: desde {since} hasta hoy")
-    tickers = list(dict.fromkeys(tickers))
 
-    all_data = {}
-    # (tamaño de lote, hilos, pausa entre lotes)
-    rounds = [(60, 3, 2.0), (30, 2, 3.0)]   # medido: más pasadas no recuperan nada (los ~350 restantes Yahoo no los sirve)
-    try:
-        for r, (bs, th, pause) in enumerate(rounds, 1):
-            missing = [t for t in tickers if t not in all_data]
-            if not missing:
+BATCH_SIZE    = 60
+THREADS       = 3
+BATCH_PAUSE   = 3.0
+COOLDOWNS     = [180, 300, 480, 600]   # segundos de espera cuando Yahoo nos frena; el último se repite
+THROTTLED_AT  = 0.4                    # lote de tickers que SÍ funcionan con menos de este ratio = frenados
+
+
+def download_prices_bulk(tickers: list[str], days: int = 2, since: str | None = None,
+                         extra: list[str] = (), budget_s: int = 75 * 60,
+                         rng: dict | None = None, parse=None) -> dict:
+    """
+    Descarga precios de cierre. Devuelve {ticker: {date_str: price}}.
+
+    Con `rng` + `parse` (update_market.py) descarga otro periodo y devuelve lo que extraiga `parse`.
+
+    `tickers` son los que se sabe que Yahoo sirve; `extra`, los dudosos (al final, un solo intento).
+    Yahoo corta tras ~1.400 peticiones: cuando un lote vuelve casi vacío es que nos ha frenado, así que
+    se ESPERA y se repite ese mismo lote en vez de seguir pidiendo (que alarga el bloqueo).
+    """
+    tickers = list(dict.fromkeys(tickers))
+    if not tickers and not extra:
+        return {}
+    if rng:
+        pass
+    elif since:
+        log.info(f"Modo recuperación: desde {since} hasta hoy")
+        rng = {"start": since, "end": (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")}
+    else:
+        rng = {"period": f"{max(days + 2, 5)}d"}   # margen para fines de semana
+
+    deadline = time.monotonic() + budget_s
+    log.info(f"Descargando precios de {len(tickers)} tickers (+{len(extra)} dudosos)...")
+    got, cooldowns, retries, i = {}, 0, 0, 0
+    while i < len(tickers):
+        batch = tickers[i:i + BATCH_SIZE]
+        todo = [t for t in batch if t not in got]
+        res = _download_batch(todo, rng, THREADS, parse)
+        got.update(res)
+        if len(todo) >= 10 and len(res) < THROTTLED_AT * len(todo) and retries < len(COOLDOWNS):
+            wait = COOLDOWNS[retries]
+            if time.monotonic() + wait > deadline:
+                log.warning("  Sin tiempo para seguir esperando: se deja aquí")
                 break
-            if r > 1:
-                log.info(f"Pasada {r}: reintentando {len(missing)} tickers sin datos (lotes de {bs})")
-                time.sleep(10)
-            all_data.update(_download_round(missing, period, bs, th, pause, start, end))
-            log.info(f"  Pasada {r}: {len(all_data)}/{len(tickers)} tickers con precio")
-        log.info(f"✓ Precios obtenidos para {len(all_data)}/{len(tickers)} tickers")
-        return all_data
-    except Exception as e:
-        log.error(f"Error en descarga bulk: {e}")
-        return all_data
+            cooldowns += 1
+            retries += 1
+            log.warning(f"  Frenados en {i}/{len(tickers)} ({len(res)}/{len(todo)} del lote). Espera de {wait}s")
+            time.sleep(wait)
+            continue
+        retries = 0
+        i += BATCH_SIZE
+        if (i // BATCH_SIZE) % 5 == 0:
+            log.info(f"  {min(i, len(tickers))}/{len(tickers)} pedidos · {len(got)} con precio")
+        if time.monotonic() > deadline:
+            log.warning("  Tiempo agotado")
+            break
+        time.sleep(BATCH_PAUSE)
+
+    # Repaso de los sueltos que faltan y, después, los dudosos.
+    for label, rest in (("Repaso", [t for t in tickers if t not in got]), ("Dudosos", list(extra))):
+        if not rest or time.monotonic() > deadline:
+            continue
+        log.info(f"{label}: {len(rest)} tickers")
+        for j in range(0, len(rest), 30):
+            if time.monotonic() > deadline:
+                break
+            got.update(_download_batch(rest[j:j + 30], rng, 2, parse))
+            time.sleep(BATCH_PAUSE)
+
+    log.info(f"✓ Precios obtenidos: {sum(1 for t in tickers if t in got)}/{len(tickers)} tickers, {cooldowns} esperas")
+    return got
 
 
 def download_fx_rates(days: int = 2, since: str | None = None) -> dict:
@@ -196,7 +235,8 @@ def download_fx_rates(days: int = 2, since: str | None = None) -> dict:
     fx_tickers = get_fx_tickers()
     log.info(f"Descargando {len(fx_tickers)} tipos de cambio...")
 
-    raw_data = download_prices_bulk(fx_tickers, days=days, since=since)
+    # Presupuesto corto: si nos frenan aquí, no se come el tiempo de los precios
+    raw_data = download_prices_bulk(fx_tickers, days=days, since=since, budget_s=5 * 60)
 
     # Mapear de "USDEUR=X" a "USD"
     result = {}
@@ -232,7 +272,7 @@ def upsert_daily_prices(ticker_prices: dict, dry_run: bool = False) -> tuple[int
                 "ticker": ticker,
                 "date": date_str,
                 "close_price": price,
-                "updated_at": datetime.now().isoformat()
+                "updated_at": datetime.now(timezone.utc).isoformat()
             })
 
     # Insertar en lotes de 1000
@@ -320,17 +360,17 @@ def update_current_prices(ticker_prices: dict, dry_run: bool = False):
         latest_price = date_prices[latest_date]
 
         try:
-            # Intentar en company_fundamentals primero
+            # Intentar en company_fundamentals primero. NO tocar updated_at: es la fecha de los
+            # FUNDAMENTALES (fundamentals_plan la usa para decidir a quién le toca).
             r = client.table("company_fundamentals")\
-                .update({"current_price": latest_price,
-                        "updated_at": datetime.now().isoformat()})\
+                .update({"current_price": latest_price})\
                 .eq("ticker", ticker).execute()
 
             if not r.data:
                 # Si no está en company_fundamentals intentar en funds
                 client.table("funds")\
                     .update({"current_price": latest_price,
-                            "updated_at": datetime.now().isoformat()})\
+                            "updated_at": datetime.now(timezone.utc).isoformat()})\
                     .eq("ticker", ticker).execute()
             ok += 1
         except Exception as e:
@@ -340,28 +380,38 @@ def update_current_prices(ticker_prices: dict, dry_run: bool = False):
     log.info(f"✓ current_price actualizado: {ok} OK, {fail} fallidos")
 
 
-def log_run_result(tickers_ok: int, tickers_fail: int,
-                   fx_ok: int, duration_seconds: float,
-                   dry_run: bool = False):
+MIN_COVERAGE  = 90   # % por debajo del cual el job falla
+GOOD_COVERAGE = 97
+
+
+def log_run_result(records_ok: int, records_fail: int, fx_ok: int, duration_seconds: float,
+                   stats: dict | None = None, dry_run: bool = False):
     """Registra el resultado del run en admin_logs."""
     if dry_run or not SUPABASE_URL:
         return
+    cov = (stats or {}).get("coverage")
+    status = "ok"
+    if cov is not None and cov < MIN_COVERAGE:
+        status = "error"
+    elif records_fail or (cov is not None and cov < GOOD_COVERAGE):
+        status = "partial"
     try:
         client = get_client()
         client.table("admin_logs").insert({
             "event_type": "prices_update",
-            "description": (f"{tickers_ok} precios actualizados, "
-                          f"{tickers_fail} fallidos, "
-                          f"{fx_ok} tipos de cambio, "
-                          f"{duration_seconds:.0f}s de duración"),
-            "details": json.dumps({
-                "tickers_ok": tickers_ok,
-                "tickers_fail": tickers_fail,
-                "fx_pairs_ok": fx_ok,
+            "description": ((f"Cobertura {cov}% ({stats['up_to_date']}/{stats['alive_total']} empresas al día), "
+                             if cov is not None else "")
+                          + f"{records_ok} registros, {records_fail} fallidos, "
+                          f"{fx_ok} tipos de cambio, {duration_seconds:.0f}s"),
+            "details": {
+                **(stats or {}),
+                "records_ok": records_ok,
+                "records_fail": records_fail,
+                "fx_records_ok": fx_ok,
                 "duration_seconds": duration_seconds,
-            }),
-            "status": "ok" if tickers_fail == 0 else "partial",
-            "created_at": datetime.now().isoformat()
+            },
+            "status": status,
+            "created_at": datetime.now(timezone.utc).isoformat()
         }).execute()
     except Exception as e:
         log.warning(f"No se pudo registrar en admin_logs: {e}")
@@ -400,7 +450,7 @@ create policy if not exists "daily_prices: lectura publica"
 # ══════════════════════════════════════════════════════════════════════════
 # MAIN
 # ══════════════════════════════════════════════════════════════════════════
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(
         description="Actualiza precios diarios y tipos de cambio en Supabase")
     parser.add_argument("--days",    type=int, default=2,
@@ -421,7 +471,7 @@ def main():
 
     if args.setup:
         print(SQL_SETUP)
-        return
+        return 0
 
     start = datetime.now()
     log.info(f"{'='*60}")
@@ -430,6 +480,7 @@ def main():
     log.info(f"{'='*60}")
 
     prices_ok = prices_fail = fx_ok = 0
+    stats = None
 
     # ── Tipos de cambio ────────────────────────────────────────────────────
     if not args.prices_only:
@@ -447,7 +498,7 @@ def main():
     if not args.fx_only:
         if not SUPABASE_URL and not args.dry_run:
             log.error("SUPABASE_URL no configurado")
-            return
+            return 1
 
         tickers = get_all_tickers() if not args.dry_run else [
             "AAPL", "MSFT", "ITX.MC", "ASML.AS", "MUV2.DE",
@@ -455,8 +506,8 @@ def main():
         ]
 
         if not tickers:
-            log.warning("No hay tickers para procesar")
-            return
+            log.error("No hay tickers para procesar")
+            return 1
 
         # Añadir los índices de referencia (no viven en las tablas de tickers)
         tickers = list(dict.fromkeys(tickers + BENCHMARK_TICKERS))
@@ -464,7 +515,25 @@ def main():
         # Excluir tickers de divisas si están mezclados
         tickers = [t for t in tickers if "=X" not in t]
 
-        price_data = download_prices_bulk(tickers, days=args.days, since=args.since)
+        done, extra, dead = [], [], []
+        if not args.dry_run and not args.since:
+            p = price_plan.plan(tickers, get_last_prices(get_client()),
+                                datetime.now(timezone.utc), first=BENCHMARK_TICKERS)
+            done, tickers, extra, dead = p["done"], p["alive"], p["dead_today"], p["dead"]
+            log.info(f"Plan: {len(done)} ya al día · {len(tickers)} por pedir · "
+                     f"{len(dead)} sin servicio (hoy se prueban {len(extra)})")
+
+        price_data = download_prices_bulk(tickers, days=args.days, since=args.since, extra=extra)
+
+        if not args.dry_run and not args.since:
+            missing = [t for t in tickers if t not in price_data]
+            stats = {
+                "coverage": price_plan.coverage(done, tickers, price_data),
+                "up_to_date": len(done) + len(tickers) - len(missing),
+                "alive_total": len(done) + len(tickers),
+                "not_served": len(dead) - sum(1 for t in dead if t in price_data),
+                "missing": missing[:100],
+            }
 
         if price_data:
             prices_ok, prices_fail = upsert_daily_prices(
@@ -493,9 +562,16 @@ def main():
     log.info(f"  Divisas: {fx_ok} registros")
     log.info(f"{'='*60}")
 
-    log_run_result(prices_ok, prices_fail, fx_ok, duration,
-                   dry_run=args.dry_run)
+    if stats:
+        log.info(f"  Cobertura: {stats['coverage']}%")
+    log_run_result(prices_ok, prices_fail, fx_ok, duration, stats, dry_run=args.dry_run)
+
+    # Lo descargado ya está guardado; el job sale en rojo para que nadie lo dé por completo.
+    if stats and stats["coverage"] < MIN_COVERAGE:
+        log.error(f"Cobertura {stats['coverage']}% < {MIN_COVERAGE}%. Faltan: {stats['missing'][:20]}")
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

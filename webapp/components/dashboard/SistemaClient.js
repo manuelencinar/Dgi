@@ -22,13 +22,13 @@ function DataHealthCard() {
       .catch(e => setErr(String(e)))
   }, [])
 
-  const Row = ({ label, status, age }) => (
+  const Row = ({ label, status, age, note }) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid var(--surface-2)', fontSize: 13 }}>
       <span style={{ color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 7 }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: HEALTH_COL[status] || 'var(--text-faint)', flexShrink: 0 }} />
         {label}
       </span>
-      <span style={{ color: HEALTH_COL[status] || 'var(--text-faint)', fontWeight: 600 }}>{ageLabel(age)} · {HEALTH_TXT[status] || '—'}</span>
+      <span style={{ color: HEALTH_COL[status] || 'var(--text-faint)', fontWeight: 600 }}>{ageLabel(age)}{note ? ` · ${note}` : ''} · {HEALTH_TXT[status] || '—'}</span>
     </div>
   )
 
@@ -39,7 +39,7 @@ function DataHealthCard() {
       {!health && !err && <p style={{ fontSize: 13, color: 'var(--text-faint)' }}>Comprobando…</p>}
       {health && (
         <div>
-          {health.sources.map(s => <Row key={s.key} label={s.label} status={s.status} age={s.age} />)}
+          {health.sources.map(s => <Row key={s.key} label={s.label} status={s.status} age={s.age} note={s.note} />)}
           <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.08em', margin: '14px 0 4px' }}>Índices benchmark</p>
           {health.benchmarks.map(b => <Row key={b.ticker} label={b.ticker} status={b.status} age={b.age} />)}
           {health.worst !== 'ok' && (
@@ -137,7 +137,7 @@ export default function SistemaClient({ pingMs, pingOk, lastRun, logs, nextRun }
           <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
             <Row k="Supabase" v={<span style={{ color: pingOk ? 'var(--positive)' : 'var(--negative)' }}><StatusDot status={pingOk ? 'ok' : 'error'} />{pingOk ? 'Operativo' : 'Error'}</span>} />
             <Row k="Tiempo de respuesta" v={pingMs != null ? `${pingMs} ms` : '—'} />
-            <Row k="Próximo run programado" v="Domingo 6:00 UTC" />
+            <Row k="Próximo run programado" v="Cada día, solo las empresas a las que les toca" />
             <Row k="Fecha próximo run" v={fmtDateTime(nextRun)} />
           </div>
         </Card>
