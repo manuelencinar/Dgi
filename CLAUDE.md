@@ -2,6 +2,43 @@
 
 (Antes "Mi Índice DGI"; renombrada a **EverDiv** en jun-2026. Dominio: everdiv.com.)
 
+## ⏭️ PENDIENTE — retomar aquí (24-dic-2026)
+Plan aprobado por el usuario para hacer la herramienta más fiable: "Adelante. Todo menos lo del proveedor de datos, ya que de momento no tengo presupuesto y todo debe ser gratis". Tras cada punto: tests, `npm test`, build, commit, push, deploy y actualizar esta lista.
+
+**Hecho (commit `037214b`, desplegado y verificado)**: 1) alertas de watchlist al terminar la carga de precios; 2) "verde" = datos completos. Run real 51577762830: cobertura 99,5% (antes ~60%) y alertas con respuesta 200. Ver "Healthcheck de frescura de datos" y "GitHub Actions".
+
+**Cargas de datos en curso (de una en una, sin solapar)**
+- [ ] Repaso de cotización lanzado: run 51579082262 (`gh run view 51579082262`). Es la PRIMERA ejecución completa de `update_market.py`. Hasta que termine bien, `data-watch` lo marca en rojo y envía email.
+- [ ] Después, puesta al día de fundamentales (~448 empresas): `gh workflow run update_all.yml -f job=fundamentals -f checked_before=2026-12-01`. La fecha es necesaria porque la carga de precios reescribía `updated_at` y las hacía parecer revisadas.
+- [ ] Fondos con precio mal: `FGEQ.L`, `ISPA.AS` (sin precio), `SPYL` (0), `TDIV.AS`, `VHYL.L` (antiguo).
+
+**3) Una sola nota por empresa — EMPEZADO**
+- Problema medido: los listados usan `computeScore` (`lib/screener.js`) y la ficha `computeDGIScore`. En 1.758 empresas comparables la diferencia mediana es 1,0 punto; 847 difieren >1 y 321 >2. El `intrinsic_value` guardado difiere >5% del de la ficha en 771 de 1.284, y 549 tienen valor guardado que la ficha rechaza.
+- Creado `webapp/lib/company-score.js` (`scoreCompany(f, {type, currency, manual, quarterly})` → `{detail, streak, cagr, moat, dcf, score, bank, insurer, reit}`), **todavía sin conectar a nada**. Por alinear: `balanceFirst` de la ficha toma el primer valor no nulo del array; `latestEquity` solo mira el índice 0.
+- Diseño decidido:
+  - El snapshot (`app/api/cron/snapshot-scores`) calcula todas con `scoreCompany` y guarda UN JSON en un bucket privado de Storage (`derived`, `scores/latest.json`): total, prepenalty, sectorType, categorías, valor intrínseco (null si no disponible), foso, erosión y confianza. Autenticar con `isCronAuthorized`. Registrar `scores_snapshot` en `admin_logs` y que `data-health` lea eso. `score_history` sigue semanal (no llenar la BD gratuita).
+  - `scripts/trigger_alerts.py` llama primero al snapshot (~40 s, subir timeout) y luego a las alertas; también tras fundamentales y repaso. Cron de Vercel como respaldo.
+  - Lector nuevo (`lib/score-store.js`, `memoAsync` 10 min) que aplica nota y valor intrínseco sobre la fila. NO reescribir la columna `intrinsic_value`. **Ejecutar el snapshot una vez antes de desplegar los lectores**, o las notas saldrán vacías.
+  - Ficha y ficha móvil: nota con `scoreCompany` al cierre guardado; MoS con precio vivo. `_recentRevYoY` también para free (calcular en servidor, no enviar los trimestres).
+  - Erosión del foso (−1,0): moverla a `buildPenalties` (`lib/dgi-score.js`), comprobando que aplica a banca/REITs, y quitarla de `screener-companies` (y del tooltip de `ScreenerClient`).
+  - Mantener el gate de yield 0,3% en listados. Borrar `computeScore` al terminar.
+  - Mínimo de datos: cobertura = peso de métricas con nota / peso total. Investigar notas sospechosas (la `catScore` ignora lo que falta): GARAN.IS 9,4, FCSS.L 9,3, BRSC.L 9,2, TGNO4.BA, TRAN.BA, BCG.L, FSG.L.
+  - Recalibrar la zona de compra: con la nota nueva pasa de 105 a 210 empresas; mantener ~5% y unificar en una constante `BZ_MIN_SCORE` (screener), `BUYZONE_MIN_SCORE` (check-watchlist-alerts), `MIN_SCORE` (fit-recommendations), `MIN_QUALITY` (buy-price), `QUALITY_FLOOR` (build-plan) y goldenRules.
+- Por migrar desde `computeScore`: `screener-companies`, `comparador` (y con él el PDF), `watchlist-enrich`, páginas `aristocratas`, `canibales`, `compounders`. Desde `computeDGIScore`: ficha, `api/mobile/v1/company/[ticker]`, `resumen-mensual`, `AlertsSettings` y `PortfolioDGIScore` (cliente → endpoint premium-gated tipo `/api/cartera/scores`). Lectores de `intrinsic_value`: además `marginSafety` y `check-watchlist-alerts`. Lectores de `score_history`: `app/page.js` y `check-watchlist-alerts`.
+- Ayudas de medición (fuera del repo; pueden desaparecer, el volcado es regenerable con `dump.mjs`): `C:\Users\manue\AppData\Local\Temp\claude\D--Proyectos-EverDiv\4bfb0bc7-88b8-4a03-8c47-d629701e36b6\scratchpad` (`dump.json`, `dump.mjs`, `cmp.mjs`; copiar `cmp.mjs` a `webapp/test/_cmp.mjs`, ejecutar con `node --import ./test/register-alias.mjs test/_cmp.mjs <dump.json>` y borrarlo).
+
+**4) Confianza del dato**: `lib/data-confidence.js` pura (alta/media/baja + motivos: cobertura, frescura, fiabilidad de la valoración), visible con la fecha del dato, guardada en el JSON del snapshot; confianza baja → fuera de zona de compra. Hacerla junto con el 3.
+
+**5) Demostrar que el Score funciona**: con `score_history`, medir si las notas altas recortan menos el dividendo. El histórico aún es corto: indicarlo.
+
+**6) Firma del APK** con la clave de subida propia en vez de la de debug pública (`mobile_android.yml`). El repo es PÚBLICO: no commitear ni imprimir keystore/contraseña. Crear los secrets de GitHub requiere autorización explícita del usuario. Obliga a desinstalar y reinstalar la app una vez.
+
+**Sin verificar en un móvil real**: instalación/actualización automática del APK, retorno del login con Google, cartera y watchlist con sesión.
+
+**No empezar sin que lo pida**: proveedor de datos de pago, nuevos rankings/secciones, edición de posiciones en la app, push, biometría, comparador en la app, tema claro en la app, Play Console.
+
+**No son de Claude, no commitear**: `AGENTS.md` (raíz) y `android/app-release-signed.apk.idsig`.
+
 ## Qué es esta app
 Plataforma web freemium de análisis DGI (Dividend Growth Investing).
 Cubre 43 mercados globales, casi 2000 empresas de más de 30 países.
@@ -12,7 +49,7 @@ URL del repositorio: https://github.com/manuelencinar/Dgi
 - Base de datos y auth: Supabase (Postgres + Auth, RLS)
 - Pagos: Stripe (configurado con plan mensual y anual)
 - Hosting: Vercel (proyecto `invest-dgi`, https://invest-dgi.vercel.app)
-- Emails: Resend (pendiente de configurar dominio; envío best-effort, se omite si falta RESEND_API_KEY)
+- Emails: Resend (dominio everdiv.com verificado y configurado en Vercel prod; envío best-effort, se omite si falta RESEND_API_KEY)
 - Datos financieros: yfinance via scripts Python en GitHub Actions (ya creados y en marcha)
 - Next.js 16 usa `proxy.js` como middleware (NO `middleware.js`)
 
@@ -69,7 +106,7 @@ Orden actual: **Posiciones arriba del todo** (lo clave) → FX (tarjeta estrecha
 
 ### Fondo de oportunidad (liquidez) — `/cartera/liquidez`
 "Pólvora seca": la liquidez disponible para nuevas inversiones. `components/cartera/LiquidezPage.js` + `app/cartera/liquidez/page.js` + API `app/api/cartera/liquidez/route.js` (GET/POST/DELETE, RLS por usuario). Lógica pura en `lib/cash-fund.js` (testeada).
-- Tabla `cash_movements` (SQL `cash_fund.sql`, **pendiente de ejecutar**): apuntes con importe CON SIGNO (+ entra, − sale); saldo = suma. `type`: deposit/withdraw/dividend/interest/investment. RLS por `auth.uid()=user_id`.
+- Tabla `cash_movements` (SQL `cash_fund.sql`, ejecutado): apuntes con importe CON SIGNO (+ entra, − sale); saldo = suma. `type`: deposit/withdraw/dividend/interest/investment. RLS por `auth.uid()=user_id`.
 - **Intereses**: el usuario fija la **TAE** del banco (`user_settings.cash_interest_rate`, vía `/api/ajustes`). El GET del API **devenga automáticamente** (patrón del prefill de dividendos) el interés de cada mes CERRADO que falte: interés = saldo a fin de mes × TAE/12, capitalizado (compuesto), apuntado como movimiento `interest`. `pendingInterest`/`balanceOf`/`monthlyRate`/`estimateMonth|AnnualInterest` en `lib/cash-fund.js`.
 - **Dividendos → fondo**: toggle `user_settings.dividends_to_cash`. Si está activo, al confirmar un cobro EN EFECTIVO en `/cartera/dividendos` (`routeToCash` en `DividendosPage`), su neto se inserta como movimiento `dividend` en `cash_movements`. (Los dividendos en acciones van a la cartera, no al fondo.)
 - **Compra desde el fondo**: en `/cartera/nueva-posicion`, si es una COMPRA y el fondo tiene saldo (`fundBalance>0`), aparece una casilla "Pagar desde el fondo de oportunidad". Al guardar, se inserta un movimiento `investment` con el coste en EUR en NEGATIVO (en divisa extranjera se convierte con el tipo de cambio). Opcional, off por defecto (las compras con dinero nuevo no descuentan).
@@ -106,16 +143,15 @@ Cada señal muestra el **valor, el umbral y el porqué** (no solo una etiqueta).
 ### Resumen mensual por email
 - API route: `app/api/resumen-mensual/route.js` (GET)
 - Cron job Vercel configurado en `webapp/vercel.json`: día 1 de cada mes a las 8:00 UTC
-- Envío vía Resend — PENDIENTE de configurar (RESEND_API_KEY, RESEND_FROM). Sin la key el endpoint calcula pero no envía.
+- Envío vía Resend (configurado en Vercel prod). Sin la key el endpoint calcula pero no envía.
 - Seguridad opcional del cron: env var CRON_SECRET (si se define, el endpoint la exige).
-- Resend también pendiente para los emails de alertas.
 
 ## Precios diarios (tabla daily_prices) — FUENTE DE PRECIOS
 - Tabla `daily_prices` (SQL en `webapp/sql/daily_prices.sql`): histórico de cierres por ticker y fecha.
 - `lib/prices.js`: `getLatestPrice`, `getPriceHistory`, `getPriceChange`, `getMultiplePrices`, `getLastUpdateInfo`.
 - `lib/company-chart.js`: `getCompanyChartData(ticker, range)` — sirve desde daily_prices; la primera vez hace backfill de 5 años desde Yahoo (archiva best-effort y sirve directo). Rangos 1M/3M/6M/1A/3A/5A (rangos nativos de Yahoo; period1/period2 solo para 3A).
 - Gráfico de empresa en `components/empresa/PriceChart.js` (línea de retorno total + línea de precio medio morada + overlay de benchmark). Timeout 20s con mensaje "Historial de precios pendiente de carga".
-- `scripts/update_prices.py`: descarga masiva de Yahoo a daily_prices + tipos de cambio. Incluye `BENCHMARK_TICKERS = ["^GSPC","^STOXX","URTH","^NDX","^FTSE","^GDAXI","^N225"]`. **`get_all_tickers()` PAGINA** (`_select_all`): sin paginar, PostgREST devolvía solo 1000 de las 2496 empresas y ~1500 tickers NUNCA recibían precio diario (la cartera los mostraba con días de retraso mientras la ficha, que cotiza en vivo, iba al día). Cron: **17:00 UTC** (cierre europeo todo el año; a las 16:00 se capturaba intradía de oct-mar) y 22:00 UTC (cierre EEUU), L-V, en `update_all.yml`. La comprobación de alertas de watchlist va 30 min después (17:30 / 22:30).
+- `scripts/update_prices.py`: descarga masiva de Yahoo a daily_prices + tipos de cambio. Incluye `BENCHMARK_TICKERS = ["^GSPC","^STOXX","URTH","^NDX","^FTSE","^GDAXI","^N225"]`. **`get_all_tickers()` PAGINA** (`_select_all`): sin paginar, PostgREST devolvía solo 1000 de las 2496 empresas y ~1500 tickers NUNCA recibían precio diario (la cartera los mostraba con días de retraso mientras la ficha, que cotiza en vivo, iba al día). Cron: **17:07 UTC** (cierre europeo todo el año; a las 16:00 se capturaba intradía de oct-mar) y 22:12 UTC (cierre EEUU), L-V, en `update_all.yml`. Las alertas de watchlist se comprueban al TERMINAR la carga (`trigger_alerts.py`), no a hora fija. **Throttling**: Yahoo corta tras ~1.300 tickers y yfinance se traga los 429 devolviendo tablas vacías → se detectan contando `YFRateLimitError`, con pausas y reintentos (`price_plan.py`); por debajo del 90% de cobertura el job sale en rojo. `update_prices.py` actualiza `current_price` SIN tocar `updated_at`.
 - **Frescura de precios** (`lib/market-days.js`, testeado): `expectedCloseDate()` = último cierre que YA debería existir (día hábil anterior hasta las 22:00 UTC). `/api/precios` refresca contra ese criterio (antes toleraba 2 días → un precio del lunes valía el miércoles) y devuelve `fresh` por ticker; `shouldReplacePrice` impide que un cierre viejo de daily_prices pise el `current_price` más reciente del scrape semanal en cartera/home.
 - Cartera y comparador refrescan precios stale vía `/api/precios` (antes salían desactualizados hasta visitar la ficha de la empresa).
 
@@ -210,7 +246,7 @@ La ficha (`DGIScoreCard` en `CompanyDetailPage.js`) muestra la nota total + las 
 - **Alerta de precio rápida** (`components/watchlist/PriceAlertButton.js`, botón 🔔 junto al ojo en la tarjeta del screener): mini-modal "avísame cuando baje a X€" con atajos −5/−10/−15% sobre el precio actual. Sin salir de la página: crea/actualiza la entrada de watchlist (`target_price` + `alert_price_active`) vía POST y PUT-si-existe. El cron de alertas existente hace el resto. Para free cuenta contra el límite de 10. El modal **explica cómo funciona** (campana in-app siempre; email solo Premium; se comprueba tras el cierre de cada mercado).
 - Lógica: `lib/watchlist.js` (helpers puros: `FREE_WATCHLIST_LIMIT=10`, `priceProximity`, `priceForYield`), `lib/watchlist-enrich.js` (`buildWatchlistRows` server-side: combina watchlist + DICT + fundamentales + daily_prices → precio, score, yield, proximidad; `sortByProximity`).
 - APIs: `/api/watchlist` (GET/POST/PUT/DELETE, RLS, aplica límite freemium en POST), `/api/watchlist/enriched` (GET, para la mini), `/api/notifications` (GET lista+nº no leídas, POST marca leídas).
-- Cron `/api/check-watchlist-alerts` (service_role, en `vercel.json`: `30 16` y `30 22` L-V, 30 min tras cada cierre). Comprueba alertas activas, crea notificación in-app siempre y envía email (Resend) solo a premium. Anti-spam: no repite hasta que el precio/yield sale de zona y vuelve a entrar. CRON_SECRET opcional.
+- Cron `/api/check-watchlist-alerts` (service_role): lo llama `scripts/trigger_alerts.py` al terminar el job de precios; el cron de Vercel (5:00 UTC M-S) es solo respaldo. Comprueba alertas activas, crea notificación in-app siempre y envía email (Resend) solo a premium. Anti-spam: no repite hasta que el precio/yield sale de zona y vuelve a entrar. CRON_SECRET opcional.
 - **Alerta "avísame cuando sea COMPRA"** (`alert_buyzone_active`/`_triggered`, SQL `watchlist_buyzone.sql`): toggle en el modal de seguir; sin precio manual, avisa cuando entra en zona de compra por **Score DGI ≥ 6,5 Y margen de seguridad ≥ 20%** (el cron lee el último Score de `score_history` + `intrinsic_value`). Notificación `watchlist_buyzone` (🟢) in-app + email premium.
 - **Freemium**: gratuito hasta 10 empresas, sin alertas por email (pero sí notificación in-app); premium ilimitado + email.
 - También genera notificación `recurring` al ejecutarse una aportación periódica (en `/api/procesar-aportaciones`).
@@ -331,6 +367,9 @@ La ficha (`DGIScoreCard` en `CompanyDetailPage.js`) muestra la nota total + las 
 - Decisión del usuario: app **100 % nativa** (la TWA daba lentitud y sensación de web). Expo SDK 58 + Expo Router + TypeScript, `com.everdiv.app`. Ver `mobile/README.md` (arquitectura, cómo compilar en Windows, pendientes).
 - **API móvil** `webapp/app/api/mobile/v1/*` (`me`, `markets`, `screener`, `company/[ticker]`, `portfolio`, `watchlist`) con `Authorization: Bearer <token Supabase>` (`lib/mobile-auth.js`: valida el token y crea un cliente con ESE token → RLS del usuario). El **gating premium se aplica en el servidor**. Reutiliza las funciones puras de la web (`enrichPositions`, `computeDGIScore`, `buildScreenerCompanies`…).
 - App: `src/lib/api.ts` (`useApi` = stale-while-revalidate), `src/lib/theme.ts` (tokens), `components/charts/PriceChart.tsx` (SVG táctil a tamaño real). v1 sin pagos dentro; faltan alta/edición de posiciones, push (FCM), biometría, firma de release con el keystore de subida.
+- **Screener nativo = mismo motor que la web**: `webapp/lib/screener-query.js` (filtros y órdenes compartidos, incl. premium). No simplificarlo en la app: el usuario lo rechazó.
+- **Login con Google** en la app: redirect `everdiv://**` añadido en Supabase Auth.
+- **Actualización automática**: `mobile_android.yml` compila en GitHub y publica APK + `latest.json` en la release `android-latest` (versionCode = 1000 + run_number); la app consulta el endpoint `app-version`, avisa e instala. De momento firmado con la clave de debug (ver PENDIENTE, punto 6).
 
 ## Gráficos de la web — kit mobile-first (dic-2026)
 - `components/charts/kit.js` (`ChartFrame`, `useAxes`, `useChartTheme`, `TipBox`, `legendContent`) + `lib/chart-format.js` (`moneyUnit`/`fmtTick`/`fmtMoney`, testeado). Colores del tema **resueltos en JS** (los atributos SVG no resuelven `var()` → leyendas/barras negras). Unidad en una etiqueta ("mil M"), ticks solo con número, leyenda con chips, resumen del último periodo bajo el gráfico. Migrados: Finanzas (StatementCharts, QuarterlyTrends, AnalystEstimates, FinanzasSections), PriceChart (a tamaño real y táctil, antes un viewBox 800×200 que en móvil salía diminuto), renta/evolución de cartera. CSS global en `app/layout.js` mejora los ejes de recharts aún no migrados.
@@ -383,7 +422,7 @@ Snippet oficial de PostHog cargado SOLO si existe `NEXT_PUBLIC_POSTHOG_KEY` (no-
 - **Diagrama Sankey del estado de resultados** (`components/empresa/IncomeSankey.js`): "¿A dónde va el dinero?" — SVG propio con layout determinista (beneficio arriba / coste-gasto abajo en todas las columnas → sin cruces; recharts Sankey se descartó por entremezclar flujos). Ingresos → Coste de ventas + Beneficio bruto → Beneficio neto + Gastos → I+D / Ventas y marketing / G&A / Impuestos y otros. **Selector de periodo** arriba (años; trimestres si hay datos = premium). Solo estructura clásica con beneficio positivo (banca/seguros/REIT y pérdidas → no se muestra).
 
 ## Guías SEO (contenido en español DGI)
-Sección de guías educativas para tráfico orgánico: `/guias` (índice) + `/guias/[slug]` (artículo). Contenido en `data/guias.js` (bloques h2/p/ul/callout/cta con markdown inline mínimo `[texto](/url)` y `**negrita**`), renderizado por `components/GuiaContent.js`. Cada artículo lleva `generateMetadata` (title/description/canonical/openGraph) + JSON-LD `Article` + relacionadas + CTA de registro, y enlaza internamente a screener/aristocratas/cartera. En el `sitemap.js` y en el footer de la landing. 4 guías iniciales (DGI, fiscalidad ES, Reyes/Aristócratas, métricas). **Editor en el panel admin** (`/dashboard/guias`, `GuiasEditorClient`): las guías viven en la tabla `guias` (SQL `guias.sql`, **pendiente**; contenido en Markdown subset — `##`/`-`/`>`/`!cta` + inline `[t](/u)`/`**b**`, parseado por `lib/markdown-blocks.js`). Crear/editar/publicar con vista previa en vivo (reusa `GuiaContent`), guardar borrador o publicar. API `/api/admin/guias` (GET/POST/DELETE, admin). Las páginas públicas leen de BD (`lib/guias-db.js`) y **caen a las estáticas de `data/guias.js` si la tabla está vacía**. Seed inicial: `node scripts/seed_guias.mjs --write` (convierte las estáticas a Markdown → tabla). El sitemap lee los slugs publicados de BD.
+Sección de guías educativas para tráfico orgánico: `/guias` (índice) + `/guias/[slug]` (artículo). Contenido en `data/guias.js` (bloques h2/p/ul/callout/cta con markdown inline mínimo `[texto](/url)` y `**negrita**`), renderizado por `components/GuiaContent.js`. Cada artículo lleva `generateMetadata` (title/description/canonical/openGraph) + JSON-LD `Article` + relacionadas + CTA de registro, y enlaza internamente a screener/aristocratas/cartera. En el `sitemap.js` y en el footer de la landing. 4 guías iniciales (DGI, fiscalidad ES, Reyes/Aristócratas, métricas). **Editor en el panel admin** (`/dashboard/guias`, `GuiasEditorClient`): las guías viven en la tabla `guias` (SQL `guias.sql`, ejecutado; contenido en Markdown subset — `##`/`-`/`>`/`!cta` + inline `[t](/u)`/`**b**`, parseado por `lib/markdown-blocks.js`). Crear/editar/publicar con vista previa en vivo (reusa `GuiaContent`), guardar borrador o publicar. API `/api/admin/guias` (GET/POST/DELETE, admin). Las páginas públicas leen de BD (`lib/guias-db.js`) y **caen a las estáticas de `data/guias.js` si la tabla está vacía**. Seed inicial: `node scripts/seed_guias.mjs --write` (convierte las estáticas a Markdown → tabla). El sitemap lee los slugs publicados de BD.
 
 ## PWA / instalable
 `app/manifest.js` (Next sirve `/manifest.webmanifest` y enlaza solo) + iconos SVG de marca: `app/icon.svg` (favicon), `public/icon.svg` + `public/icon-maskable.svg` (manifest), `app/apple-icon.svg`. "Añadir a pantalla de inicio" con arranque propio.
@@ -396,24 +435,26 @@ Sección de guías educativas para tráfico orgánico: `/guias` (índice) + `/gu
 `npm test` → `node --import ./test/register-alias.mjs --test "test/**/*.test.mjs"`. `test/alias-resolver.mjs` mapea el alias `@/` e imports relativos sin extensión para cargar los `lib/` sin Next. Cubre la lógica financiera crítica: `fiscal-es` (tramos/exención/resolveDestWHT), `screener.effectiveDivTax` (doble imposición 15%), `helpers` (tiers/dividendTrend), `metrics.calculateROIC`, `dividend-safety`, `novedades`, `portfolio.calcDividendRisks` (sector-aware), `analyst-estimates` (toFmpSymbol/buildEstimateSeries), `gbp-pence` (normalización peniques `.L`). 56 tests. CI en `.github/workflows/test.yml`.
 
 ## Healthcheck de frescura de datos (Dashboard → Sistema)
-`/api/admin/data-health` + tarjeta "Salud de los datos": comprueba cada fuente y **cada benchmark por separado** (el indicador global no detectaba una serie congelada — caso ^GSPC parado 13 meses). Verde/ámbar/rojo por antigüedad según cadencia. NOTA: los índices benchmark (`^GSPC`…) se reincorporaron a `update_prices.py` (`BENCHMARK_TICKERS`) — `get_all_tickers()` no los incluía y dejaron de actualizarse.
+`lib/data-health.js` (`evaluateHealth` pura y testeada, `loadHealth`) es la vara única para `/api/admin/data-health` (tarjeta "Salud de los datos") y para el vigilante diario `/api/cron/data-watch` (Vercel, 7:30 UTC), que envía email al admin si algo está en rojo (problema nuevo, o recordatorio cada 3 días). Comprueba cada fuente, **cada benchmark por separado** (caso ^GSPC parado 13 meses) y la **cobertura** de precios (<90% rojo, <97% ámbar). Corre en Vercel a propósito: detecta también que GitHub esté parado.
+- **Auth de crons**: `lib/cron-auth.js` (`isCronAuthorized`) acepta `CRON_SECRET` o un token HMAC derivado de la clave de servicio de Supabase, que es el que usa GitHub (allí no existe CRON_SECRET).
 
 ## Limpieza de código muerto / seguridad
 Se eliminó el shell legacy NO montado: `DgiApp`+`IndexTab`+`CarteraTab`+`SettingsPage`+`UpgradeModal`, y los endpoints `/api/settings` (POST hacía `upsert` de user_settings SIN whitelist → riesgo de escalada; solo lo salvaba la RLS sin policy UPDATE), `/api/portfolio` (sin uso) y `/api/news/*` + componentes de noticias. Toda escritura de ajustes pasa por `/api/ajustes` (service_role + whitelist).
 
 ## Infraestructura / despliegue
 - Repo GitHub: rama por defecto **master** (la app vive ahí); `main` es el proyecto HTML original + funds.json de GitHub Pages (historiales independientes).
-- Deploy: Vercel proyecto `invest-dgi`, dominio https://invest-dgi.vercel.app. Deploy con `cd webapp && vercel --prod --yes`.
-- GitHub Action `update_fundamentals.yml` corre `scripts/update_fundamentals.py` (domingos 6:00 UTC + manual). Secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+- Deploy: Vercel proyecto `invest-dgi`, dominio https://www.everdiv.com. Deploy con `cd webapp && vercel --prod --yes`.
+- GitHub Action `update_all.yml`: precios, fundamentales, repaso semanal y fondos (ver "GitHub Actions"). `update_fundamentals.yml` queda solo manual (botón del dashboard).
 - GitHub Action de precios corre `scripts/update_prices.py` (daily_prices + exchange_rates + benchmarks).
-- El script de fundamentals: pausa 1.5s/ticker (evita rate-limit de yfinance), `is_fresh` reintenta filas stub (current_price/revenue_cagr5 nulos), escribe en admin_logs, actualiza también la tabla `funds` (`update_funds`).
+- El script de fundamentals: pausa 1.5s/ticker (evita rate-limit de yfinance), `fundamentals_plan.py` decide a quién le toca, escribe en admin_logs, actualiza también la tabla `funds` (`update_funds`).
 - NOTA: `update_fundamentals.py` NO tiene flag `--half` (asumirlo rompió update_all.yml en el pasado; ya corregido).
 
 ## SQL pendiente de ejecutar en Supabase (todos los ficheros en webapp/sql/)
 Estado: el usuario ya ejecutó admin.sql, valuation_columns.sql, roic_columns.sql, cartera_parte3.sql, funds.sql, recurring.sql, fx_and_settings.sql, daily_prices.sql, `investor_profile.sql`, `taxonomy_locked.sql`, y (esta sesión) `watchlist_buyzone.sql`, `income_goal.sql`, `report_dates.sql` y `payout_affo_nii.sql` (estos 4 confirmados ejecutados + backfills corridos).
+Comprobado en dic-2026 que ya existen: `score_history`, `financial_history_quarterly`, `user_events`, `cash_movements`, `guias`.
 Ficheros que el usuario PUEDE tener aún pendientes de ejecutar (confirmar en entorno nuevo):
-`roic_display.sql`, `funds_returns.sql` (incl. benchmark_name), `cancellations.sql`, `onboarding.sql`, `watchlist.sql` (tablas watchlist + notifications), `yield_avg.sql` (columnas yield_avg + yield_avg_years), `ma200.sql` (columna MM200), `score_history.sql` (tabla de histórico del Score DGI), `canibales.sql` (columnas shares_reduced_pct + shares_base_year), `compounders.sql` (columna capex_cfo_pct), `bank_metrics.sql` (tabla bank_metrics_manual — NPL/overrides bancarios por trimestre), `analyst_estimates.sql` (columnas analyst_estimates + _status + _at — necesario antes de correr fetch_analyst_estimates.mjs/workflow), `positions_commission.sql` (columna positions.commission — override de comisión por posición desde el editor de la cartera), `cash_fund.sql` (tabla cash_movements + columnas user_settings.cash_interest_rate/dividends_to_cash — Fondo de oportunidad), `monthly_expenses.sql` (columna user_settings.monthly_expenses — contador de libertad de la home), `guias.sql` (tabla guias — editor de artículos del blog), `paddle.sql` (columnas paddle_subscription_id/paddle_customer_id en user_settings — pago Paddle), y el ALTER de `premium_until` en user_settings. NOTA: el bucket de Storage `company-logos` ya está creado por `fetch_logos.mjs` (no es SQL).
-Nuevos de esta sesión: `earnings_dates.sql` (columna next_earnings_date — CONFIRMADO ejecutado + backfill corrido), `purchase_plan.sql` (tabla del Calendario de compras — CONFIRMADO ejecutado), `financial_history.sql` (tabla del backfill de histórico financiero — CONFIRMADO ejecutado), `user_events.sql` (tabla de tracking de actividad — PENDIENTE de confirmar; el proxy y el dashboard son tolerantes si no existe), `financial_history_quarterly.sql` (histórico trimestral permanente acumulativo — PENDIENTE de ejecutar; tras ejecutarlo correr `python scripts/backfill_quarterly.py --write`).
+`roic_display.sql`, `funds_returns.sql` (incl. benchmark_name), `cancellations.sql`, `onboarding.sql`, `watchlist.sql` (tablas watchlist + notifications), `yield_avg.sql` (columnas yield_avg + yield_avg_years), `ma200.sql` (columna MM200), `canibales.sql` (columnas shares_reduced_pct + shares_base_year), `compounders.sql` (columna capex_cfo_pct), `bank_metrics.sql` (tabla bank_metrics_manual — NPL/overrides bancarios por trimestre), `analyst_estimates.sql` (columnas analyst_estimates + _status + _at — necesario antes de correr fetch_analyst_estimates.mjs/workflow), `positions_commission.sql` (columna positions.commission — override de comisión por posición desde el editor de la cartera), `monthly_expenses.sql` (columna user_settings.monthly_expenses — contador de libertad de la home), `paddle.sql` (columnas paddle_subscription_id/paddle_customer_id en user_settings — pago Paddle), y el ALTER de `premium_until` en user_settings. NOTA: el bucket de Storage `company-logos` ya está creado por `fetch_logos.mjs` (no es SQL).
+Nuevos de esta sesión: `earnings_dates.sql` (columna next_earnings_date — CONFIRMADO ejecutado + backfill corrido), `purchase_plan.sql` (tabla del Calendario de compras — CONFIRMADO ejecutado), `financial_history.sql` (tabla del backfill de histórico financiero — CONFIRMADO ejecutado), `user_events.sql` (tabla de tracking de actividad — ejecutada), `financial_history_quarterly.sql` (histórico trimestral permanente acumulativo — ejecutada).
 Si se monta un entorno nuevo, ejecutar en orden todos los ficheros de webapp/sql/.
 
 ## Backfill puntual de histórico financiero (financial_history) — NO es el cron
@@ -437,13 +478,13 @@ Añadidas a las pestañas existentes (Resumen/Dividendo/Valoración), calculadas
 
 ## Histórico trimestral permanente + TTM/YoY (capa adicional)
 - **Problema resuelto**: `company_fundamentals.*_quarterly` es una **ventana viva** que se SOBRESCRIBE cada semana (antes 4 trimestres → **ampliada a 8**), así que los trimestres antiguos se perdían. Ahora se conservan **para siempre** en una tabla acumulativa.
-- **Tabla `financial_history_quarterly`** (`webapp/sql/financial_history_quarterly.sql`, **PENDIENTE de ejecutar**): `unique(ticker, period, source)`, `period` = fecha de cierre del trimestre `YYYY-MM-DD`. `update_fundamentals.py` (`upsert_quarterly_history` + `build_quarterly_rows`) hace **UPSERT acumulativo** tras el upsert principal — NUNCA borra; los trimestres fuera de la ventana viva permanecen. RLS service_role only. Backfill inmediato: `scripts/backfill_quarterly.py --write` (reutiliza los helpers, yfinance da ~5-6 trimestres ahora → habilita YoY del/los trimestre(s) reciente(s); la acumulación semanal llega a 8+). Futuro: backfill profundo desde SEC 10-Q.
+- **Tabla `financial_history_quarterly`** (`webapp/sql/financial_history_quarterly.sql`, ejecutada, ~11.700 filas): `unique(ticker, period, source)`, `period` = fecha de cierre del trimestre `YYYY-MM-DD`. `update_fundamentals.py` (`upsert_quarterly_history` + `build_quarterly_rows`) hace **UPSERT acumulativo** tras el upsert principal — NUNCA borra; los trimestres fuera de la ventana viva permanecen. RLS service_role only. Backfill inmediato: `scripts/backfill_quarterly.py --write` (reutiliza los helpers, yfinance da ~5-6 trimestres ahora → habilita YoY del/los trimestre(s) reciente(s); la acumulación semanal llega a 8+). Futuro: backfill profundo desde SEC 10-Q.
 - **Decisión de alcance**: es una **CAPA ADICIONAL** — NO toca valoración/ROIC/Score canónicos (siguen sobre datos anuales). Solo añade TTM y gráficos.
 - **Lógica pura** `lib/quarterly.js` (testeada, `test/quarterly.test.mjs`): `fromHistoryRows`/`fromLiveStatements` → serie ascendente; `buildQuarterlyModel` → por trimestre (márgenes + YoY emparejando el mismo trimestre del año anterior por fecha −1a ±50d, robusto a cadencias irregulares), **TTM rodante** (suma móvil de 4T), **TTM actual vs anterior** (YoY del TTM) y resumen del último trimestre.
 - **UI** `components/empresa/QuarterlyTrends.js` (ficha → pestaña Finanzas, tras StatementCharts, **premium**): 4 vistas — (1) resumen YoY del último trimestre + línea TTM, (2) ingresos/beneficio por trimestre con línea de % YoY, (3) tendencia TTM (ingresos/FCF), (4) márgenes por trimestre. `page.js` lee `financial_history_quarterly` (service_role, premium) → prop `quarterlyRows`; el componente cae al JSON vivo (`income/cashflow_quarterly`) si la tabla aún está vacía. Estado "acumulando histórico" si <2 trimestres.
 
 ## Tracking de actividad de usuarios (dashboard → Actividad)
-- Tabla **`user_events`** (`webapp/sql/user_events.sql`, PENDIENTE de confirmar): RLS solo INSERT propio (`auth.uid()=user_id`), sin SELECT; lectura/limpieza por service_role. Índices `(user_id,section)` y `created_at`.
+- Tabla **`user_events`** (`webapp/sql/user_events.sql`, ejecutada): RLS solo INSERT propio (`auth.uid()=user_id`), sin SELECT; lectura/limpieza por service_role. Índices `(user_id,section)` y `created_at`.
 - Captura en **`proxy.js`** (server-side, sin JS cliente): `event.waitUntil()` fire-and-forget + try/catch silencioso, reutiliza el `supabase`/`user` ya existentes. `lib/event-tracking.js` mapea ruta→sección por **lista blanca** (páginas GET + acciones clave POST: `comparacion_hecha`, `watchlist_accion`, `aportacion_procesada`; ticker en metadata para la ficha).
 - Agregación `lib/activity-stats.js` (`getSectionUsage`/`getDailyActiveUsers`/`getActiveAccounts`, paginado, email vía `auth.admin.listUsers`). UI `components/dashboard/ActividadClient.js` (uso por sección + DAU recharts + cuentas activas). Retención 90d añadida a `/api/admin/clean-logs` (junto a admin_logs).
 
@@ -556,12 +597,17 @@ updated_at
 - `fetch_logos.mjs` (Node) — descarga logos del CDN de FMP al bucket público `company-logos` de Supabase Storage. Concurrencia 8, valida PNG, salta secundarias. `--limit N`, `--ticker X`. Ya ejecutado (~2128 logos).
 
 ## GitHub Actions (.github/workflows/) — YA CREADOS
-- `update_fundamentals.yml` — domingos 6:00 UTC + manual. Secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
-- Workflow de precios para `update_prices.py`.
+- `update_all.yml` — (cron o manual: `gh workflow run update_all.yml -f job=prices|fundamentals|market|funds|all`, más `since` y `checked_before`):
+  - **prices** L-V 17:07 y 22:12 UTC: precios + FX + alertas al terminar.
+  - **fundamentals** diario 4:23 UTC, **solo las empresas a las que les toca** (`fundamentals_plan.py`; regla del usuario: con las cuentas del trimestre ya cargadas no se vuelve a mirar una empresa hasta el siguiente).
+  - **market** sábados 6:37 UTC (`update_market.py`, `market_metrics.py`): MM200, 52 semanas, múltiplos, splits; no descarga cuentas.
+  - **funds** domingos 12:00 UTC.
+- `update_fundamentals.yml` — solo manual. Secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+- `test.yml` — tests web + tests de scripts Python. `keepalive.yml` — mensual. `mobile_android.yml` — APK.
 - `fetch_analyst_estimates.yml` — diario 7:00 UTC + manual (input `limit`). Secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, **FMP_API_KEY** (este último también añadido como secret de GitHub Actions).
 
-## Email de bienvenida — pendiente de configurar
-- Servicio: Resend (requiere dominio propio verificado — pendiente de comprar dominio)
+## Email de bienvenida
+- Servicio: Resend (dominio everdiv.com verificado)
 - Se envía al confirmar email, no al crear la cuenta
 - Contenido: bienvenida, tres acciones concretas, botón ir a la app, mención del plan premium
 
